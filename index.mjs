@@ -1,0 +1,40 @@
+export {
+  DEFAULT_COMMIT_CONFIG,
+  extractCommitMessagesFromGitCommand,
+  validateCommitMessage,
+} from './core/commit-check.mjs';
+export {
+  evaluatePreToolHook,
+  formatPreToolResponse,
+  loadRepoGuardrailsConfig,
+  runPreToolHookStdin,
+} from './core/hook-router.mjs';
+export {
+  DEFAULT_CONFIG,
+  loadGuardrailsConfig,
+  runGuardrailsCheck,
+} from './core/verify-guardrails.mjs';
+export {
+  buildReviewPacket,
+  computeDiffHash,
+  verifyReviewStamp,
+  writeReviewStamp,
+} from './core/review-pack.mjs';
+export {
+  OFFLINE_ENV,
+  canUseLinuxUnshareNet,
+  canUseMacSandboxExec,
+  runOfflineSync,
+  whichSync,
+} from './core/offline-runner.mjs';
+export { detectProjectStack, initProject } from './core/init-project.mjs';
+export { installGlobal, uninstallGlobal } from './core/install-global.mjs';
+export { formatDoctorReport, runDoctor } from './core/doctor.mjs';
+export {
+  LEARNED_DOMAINS,
+  learnRule,
+  listLearnedRules,
+  loadGlobalCustomGuardrails,
+  promoteLearnedRule,
+  removeLearnedRule,
+} from './core/learn.mjs';

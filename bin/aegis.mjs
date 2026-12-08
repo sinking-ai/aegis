@@ -1,0 +1,275 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { validateCommitMessage } from '../core/commit-check.mjs';
+import { formatDoctorReport, runDoctor } from '../core/doctor.mjs';
+import { runPreToolHookStdin } from '../core/hook-router.mjs';
+import { initProject } from '../core/init-project.mjs';
+import { installGlobal, uninstallGlobal } from '../core/install-global.mjs';
+import {
+  learnRule,
+  listLearnedRules,
+  promoteLearnedRule,
+  removeLearnedRule,
+} from '../core/learn.mjs';
+import { buildReviewPacket, verifyReviewStamp, writeReviewStamp } from '../core/review-pack.mjs';
+import { loadGuardrailsConfig, runGuardrailsCheck } from '../core/verify-guardrails.mjs';
+
+function parseArgs(argv) {
+  const flags = {};
+  const positionals = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith('--')) {
+      const key = arg.slice(2);
+      const next = argv[i + 1];
+      if (next && !next.startsWith('--')) {
+        flags[key] = next;
+        i++;
+      } else {
+        flags[key] = true;
+      }
+    } else {
+      positionals.push(arg);
+    }
+  }
+  return { flags, positionals };
+}
+
+function printHelp() {
+  console.log(`aegis (aegis) — 零依赖本地离线工程护栏与跨 Agent 审查套件
+
+用法:
+  aegis check [--staged | --all] [--strict-warnings] [--strict-stamp] [--no-external] [--cwd <dir>] [--home <dir>]
+  aegis check-commit [--file <msg-file> | --message <text>] [--cwd <dir>]
+  aegis learn [add] --title <title> [--reason <text>] [--lesson <text>] [--forbid <regex>] [--pair <A:B>] [--freeze <path>] [--domain <general|backend|frontend|collaboration|workflow>] [--global | --project] [--cwd <dir>] [--home <dir>]
+  aegis learn list [--project | --global | --all] [--json] [--cwd <dir>] [--home <dir>]
+  aegis learn promote <id> [--cwd <dir>] [--home <dir>]
+  aegis learn remove <id> [--global | --project] [--cwd <dir>] [--home <dir>]
+  aegis review [--packet | --stamp | --verify-stamp] [--staged] [--reviewer <name>] [--cwd <dir>]
+  aegis init [--scope <auto|backend|frontend|fullstack>] [--force] [--dry-run] [--cwd <dir>]
+  aegis doctor [--home <dir>] [--json]
+  aegis install-global [--dry-run] [--home <dir>]
+  aegis uninstall-global [--dry-run] [--home <dir>]
+  aegis hook pre-tool-use [--readonly] [--cwd <dir>] [--home <dir>]
+`);
+}
+
+async function main() {
+  const { flags, positionals } = parseArgs(process.argv.slice(2));
+  const cmd = positionals[0] || 'help';
+  const cwd = flags.cwd ? path.resolve(String(flags.cwd)) : process.cwd();
+
+  const homeDir = typeof flags.home === 'string' ? path.resolve(flags.home) : undefined;
+
+  if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
+    printHelp();
+    return;
+  }
+
+  if (cmd === 'hook') {
+    const sub = positionals[1] || 'pre-tool-use';
+    if (sub === 'pre-tool-use') {
+      await runPreToolHookStdin({
+        readonly: Boolean(flags.readonly),
+        cwd: flags.cwd ? path.resolve(String(flags.cwd)) : undefined,
+        homeDir,
+      });
+      return;
+    }
+    console.error(`未知 hook 子命令: ${sub}`);
+    process.exitCode = 2;
+    return;
+  }
+
+  if (cmd === 'check') {
+    const staged = flags.all ? false : true;
+    const res = runGuardrailsCheck(cwd, {
+      staged,
+      strictWarnings: Boolean(flags['strict-warnings']),
+      strictStamp: Boolean(flags['strict-stamp']),
+      runExternalCli: !flags['no-external'],
+      homeDir,
+    });
+    for (const info of res.infos) console.log(`[INFO] ${info}`);
+    for (const warn of res.warnings) console.warn(`[WARN] ${warn}`);
+    for (const err of res.errors) console.error(`[FAIL] ${err}`);
+    if (!res.ok) {
+      process.exitCode = 1;
+    } else {
+      console.log(`[PASS] aegis 门禁检查通过 (检查文件数: ${res.changedFiles.length})`);
+    }
+    return;
+  }
+
+  if (cmd === 'check-commit') {
+    let rawMsg = '';
+    if (typeof flags.message === 'string') {
+      rawMsg = flags.message;
+    } else {
+      const msgFile = typeof flags.file === 'string' ? flags.file : positionals[1];
+      if (!msgFile) {
+        console.error('请提供提交信息文件 (--file <path>) 或提交内容 (--message <text>)');
+        process.exitCode = 2;
+        return;
+      }
+      const absMsgFile = path.isAbsolute(msgFile) ? msgFile : path.resolve(cwd, msgFile);
+      rawMsg = fs.readFileSync(absMsgFile, 'utf8');
+    }
+    const cfg = loadGuardrailsConfig(cwd);
+    const res = validateCommitMessage(rawMsg, cfg.commit || {});
+    for (const warn of res.warnings) console.warn(`[WARN] ${warn}`);
+    for (const err of res.errors) console.error(`[FAIL] ${err}`);
+    if (!res.ok) {
+      process.exitCode = 1;
+    } else {
+      console.log(`[PASS] 提交报文规范校验通过 (${res.parsed?.type || 'ok'})`);
+    }
+    return;
+  }
+
+  if (cmd === 'learn') {
+    const sub = positionals[1] || 'add';
+    if (sub === 'list') {
+      const scope = flags.global ? 'global' : flags.project ? 'project' : 'all';
+      const res = listLearnedRules({ cwd, homeDir, scope });
+      if (flags.json) {
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      console.log(`=== 项目沉淀规则 (${res.projectRules.length} 条) ===`);
+      for (const r of res.projectRules) {
+        console.log(`  - [${r.id}][${r.domain}] ${r.title}${r.forbidPattern ? ` (forbid: ${r.forbidPattern})` : ''}`);
+      }
+      console.log(`=== 全局沉淀规则 (${res.globalRules.length} 条) ===`);
+      for (const r of res.globalRules) {
+        console.log(`  - [${r.id}][${r.domain}] ${r.title}${r.forbidPattern ? ` (forbid: ${r.forbidPattern})` : ''}`);
+      }
+      return;
+    }
+
+    if (sub === 'promote') {
+      const id = positionals[2] || (typeof flags.id === 'string' ? flags.id : '');
+      const res = promoteLearnedRule({ cwd, homeDir, id });
+      console.log(`[PROMOTED] 已将经验 ${res.rule.id}「${res.rule.title}」升格到全局 ~/.aegis/custom/`);
+      for (const w of res.warnings) console.warn(`[WARN] ${w}`);
+      return;
+    }
+
+    if (sub === 'remove') {
+      const id = positionals[2] || (typeof flags.id === 'string' ? flags.id : '');
+      const target = flags.global ? 'global' : 'project';
+      const res = removeLearnedRule({ cwd, homeDir, id, target });
+      console.log(`[REMOVED] 已从 ${res.target} 移除经验 ${res.removed.id}「${res.removed.title}」`);
+      return;
+    }
+
+    if (sub === 'add') {
+      const target = flags.global ? 'global' : 'project';
+      const res = learnRule({
+        cwd,
+        homeDir,
+        target,
+        domain: typeof flags.domain === 'string' ? flags.domain : 'general',
+        title: typeof flags.title === 'string' ? flags.title : '',
+        reason: typeof flags.reason === 'string' ? flags.reason : '',
+        lesson: typeof flags.lesson === 'string' ? flags.lesson : '',
+        forbidPattern: typeof flags.forbid === 'string' ? flags.forbid : '',
+        pairedSync: typeof flags.pair === 'string' ? flags.pair : null,
+        frozenPath: typeof flags.freeze === 'string' ? flags.freeze : '',
+        source: typeof flags.source === 'string' ? flags.source : 'manual',
+      });
+      console.log(
+        `[LEARNED] 已沉淀至 ${res.target} (${res.rule.id}${res.deduplicated ? ', 幂等更新' : ''}): ${res.rule.title}`
+      );
+      for (const w of res.warnings) console.warn(`[WARN] ${w}`);
+      return;
+    }
+
+    console.error(`未知 learn 子命令: ${sub}`);
+    process.exitCode = 2;
+    return;
+  }
+
+  if (cmd === 'review') {
+    if (flags.stamp) {
+      const { stampPath, stamp } = writeReviewStamp(cwd, {
+        staged: !flags.all,
+        reviewer: typeof flags.reviewer === 'string' ? flags.reviewer : 'code-auditor',
+      });
+      console.log(`[STAMPED] 已签发独立审查印章: ${stampPath} (hash=${stamp.diffHash.slice(0, 12)})`);
+      return;
+    }
+    if (flags['verify-stamp']) {
+      const res = verifyReviewStamp(cwd, { staged: !flags.all });
+      if (res.valid) {
+        console.log(`[OK] ${res.reason} (hash=${res.stamp.diffHash.slice(0, 12)})`);
+      } else {
+        console.error(`[FAIL] ${res.reason}`);
+        process.exitCode = 1;
+      }
+      return;
+    }
+    console.log(buildReviewPacket(cwd, { staged: Boolean(flags.staged) }));
+    return;
+  }
+
+  if (cmd === 'init') {
+    const scope = typeof flags.scope === 'string' ? flags.scope : 'auto';
+    const res = initProject(cwd, {
+      force: Boolean(flags.force),
+      dryRun: Boolean(flags['dry-run']),
+      scope,
+    });
+    console.log(
+      flags['dry-run']
+        ? `=== dry-run 预览 (scope=${res.scope}) ===`
+        : `=== 项目接入完成 (scope=${res.scope}) ===`
+    );
+    for (const f of res.written) console.log(`  + 写入: ${f}`);
+    for (const f of res.skipped) console.log(`  = 跳过(已存在): ${f}`);
+    for (const n of res.notes) console.log(`  * ${n}`);
+    return;
+  }
+
+  if (cmd === 'doctor') {
+    const report = runDoctor({
+      homeDir: typeof flags.home === 'string' ? path.resolve(flags.home) : undefined,
+    });
+    if (flags.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(formatDoctorReport(report));
+    }
+    return;
+  }
+
+  if (cmd === 'install-global') {
+    const res = installGlobal({
+      homeDir: typeof flags.home === 'string' ? path.resolve(flags.home) : undefined,
+      dryRun: Boolean(flags['dry-run']),
+    });
+    console.log(res.dryRun ? '=== 全局挂载预览 (dry-run, 未修改磁盘) ===' : '=== 全局挂载完成 ===');
+    for (const line of res.logs) console.log(`  - ${line}`);
+    return;
+  }
+
+  if (cmd === 'uninstall-global') {
+    const res = uninstallGlobal({
+      homeDir: typeof flags.home === 'string' ? path.resolve(flags.home) : undefined,
+      dryRun: Boolean(flags['dry-run']),
+    });
+    console.log(res.dryRun ? '=== 全局卸载预览 (dry-run) ===' : '=== 全局卸载完成 ===');
+    for (const line of res.logs) console.log(`  - ${line}`);
+    return;
+  }
+
+  console.error(`未知命令: ${cmd}`);
+  printHelp();
+  process.exitCode = 2;
+}
+
+main().catch((err) => {
+  console.error(err?.stack || String(err));
+  process.exitCode = 1;
+});
