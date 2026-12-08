@@ -1,0 +1,29 @@
+# =========================
+# Frontend AST Rules (纯前端红线)
+# =========================
+id: ts-no-hardcoded-admin-check
+language: typescript
+severity: error
+message: "严禁在前端硬编码判断 username === 'admin' 控制权限或隐藏告警，必须走后端下发的运行时权限码。"
+rule:
+  any:
+    - pattern: $USER.username === "admin"
+    - pattern: $USER?.username === "admin"
+    - pattern: $USER.username === 'admin'
+    - pattern: $USER?.username === 'admin'
+---
+id: ts-no-body-mutation-observer
+language: typescript
+severity: error
+message: "严禁向 document.body 或 document.documentElement 挂载全局 MutationObserver，请收敛到具体容器 ref。"
+rule:
+  any:
+    - pattern: $OBS.observe(document.body, $$$ARGS)
+    - pattern: $OBS.observe(document.documentElement, $$$ARGS)
+---
+id: tsx-no-display-none-dead-code
+language: tsx
+severity: warning
+message: "禁止使用内联 display: none 假删除旧面板，下线组件必须干净移除源码与 hooks。"
+rule:
+  pattern: style={{ display: 'none' }}

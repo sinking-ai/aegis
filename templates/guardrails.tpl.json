@@ -1,0 +1,61 @@
+{
+  "projectScope": "auto",
+  "frozenPaths": [
+    "legacy/",
+    "third_party/",
+    "test-reports/"
+  ],
+  "globalShellPaths": [
+    "web/src/App.tsx",
+    "web/src/index.css"
+  ],
+  "forbidCopyPatterns": [
+    "_copy.",
+    "_bak.",
+    "_old.",
+    "2.py"
+  ],
+  "monolithLineThreshold": 1500,
+  "monolithMaxNetGrowth": 30,
+  "strictDependencyGate": false,
+  "requireReviewStamp": false,
+  "backend": {
+    "enabled": true,
+    "forbidExplicitRowLocks": true,
+    "forbidPlainHttpStorage": true
+  },
+  "frontend": {
+    "enabled": true,
+    "forbidExplicitAny": true,
+    "forbidDirectFetchInComponents": true,
+    "forbidBodyMutationObserver": true,
+    "warnDangerousHtml": true,
+    "warnInlineDisplayNone": true
+  },
+  "commit": {
+    "enforceConventional": true,
+    "requireScope": false,
+    "maxHeaderLength": 72
+  },
+  "sql": {
+    "migrationDir": "migrations/",
+    "migrationRegistryFile": "",
+    "forbidTriggers": true,
+    "forbidFunctions": true,
+    "forbidTableLocks": true,
+    "highConcurrencyTablesForbidFk": [
+      "events",
+      "async_jobs",
+      "outbox"
+    ]
+  },
+  "pairedSync": [],
+  "forbidCodePatterns": [
+    "username\\s*===\\s*['\"]admin['\"]",
+    "sk-proj-[A-Za-z0-9_-]{20,}",
+    "sk-ant-[A-Za-z0-9_-]{20,}",
+    "AKIA[0-9A-Z]{16}",
+    "LTAI[A-Za-z0-9]{12,20}",
+    "-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"
+  ]
+}

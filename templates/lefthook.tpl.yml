@@ -1,0 +1,16 @@
+pre-commit:
+  parallel: true
+  commands:
+    aegis-offline-check:
+      run: aegis check --staged
+    go-fmt-staged:
+      glob: "*.go"
+      run: gofmt -l {staged_files}
+    py-ruff-staged:
+      glob: "*.py"
+      run: ruff check {staged_files}
+
+commit-msg:
+  commands:
+    aegis-commit-msg:
+      run: aegis check-commit --file {1}

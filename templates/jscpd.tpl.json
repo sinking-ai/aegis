@@ -1,0 +1,18 @@
+{
+  "threshold": 5,
+  "minLines": 20,
+  "minTokens": 120,
+  "ignore": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/vendor/**",
+    "**/*_test.go",
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/migrations/**",
+    "**/models/**"
+  ],
+  "reporters": [
+    "console"
+  ]
+}

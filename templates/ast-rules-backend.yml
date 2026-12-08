@@ -1,0 +1,15 @@
+# =========================
+# Backend AST Rules (纯后端红线)
+# =========================
+id: go-no-http-inside-tx
+language: go
+severity: error
+message: "严禁在数据库事务闭包内发起外部 HTTP 请求，避免拉长锁持有时间引发锁超时或死锁。"
+rule:
+  pattern: $HTTP.Do($$$ARGS)
+  inside:
+    pattern: |
+      $DB.Transaction(func($TX *gorm.DB) error {
+        $$$BODY
+      })
+    stopBy: end
