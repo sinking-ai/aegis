@@ -1,0 +1,549 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { loadGlobalCustomGuardrails } from './learn.mjs';
+import { runOfflineSync, whichSync } from './offline-runner.mjs';
+import { hasHeadCommit, verifyReviewStamp } from './review-pack.mjs';
+
+export const DEFAULT_CONFIG = Object.freeze({
+  projectScope: 'auto',
+  frozenPaths: ['legacy/', 'third_party/', 'test-reports/'],
+  globalShellPaths: ['web/src/App.tsx', 'web/src/index.css'],
+  forbidCopyPatterns: ['_copy.', '_bak.', '_old.', '2.py'],
+  monolithLineThreshold: 1500,
+  monolithMaxNetGrowth: 30,
+  strictDependencyGate: false,
+  requireReviewStamp: false,
+  backend: {
+    enabled: true,
+    forbidExplicitRowLocks: true,
+    forbidPlainHttpStorage: true,
+  },
+  frontend: {
+    enabled: true,
+    forbidExplicitAny: true,
+    forbidDirectFetchInComponents: true,
+    forbidBodyMutationObserver: true,
+    warnDangerousHtml: true,
+    warnInlineDisplayNone: true,
+  },
+  commit: {
+    enforceConventional: true,
+    requireScope: false,
+    maxHeaderLength: 72,
+  },
+  sql: {
+    migrationDir: 'migrations/',
+    migrationRegistryFile: '',
+    forbidTriggers: true,
+    forbidFunctions: true,
+    forbidTableLocks: true,
+    highConcurrencyTablesForbidFk: ['events', 'async_jobs', 'outbox'],
+  },
+  pairedSync: [],
+  learnedForbidPatterns: [],
+  forbidCodePatterns: [
+    "username\\s*===\\s*['\"]admin['\"]",
+    'sk-proj-[A-Za-z0-9_-]{20,}',
+    'sk-ant-[A-Za-z0-9_-]{20,}',
+    'AKIA[0-9A-Z]{16}',
+    'LTAI[A-Za-z0-9]{12,20}',
+    '-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----',
+  ],
+});
+
+export function loadGuardrailsConfig(cwd, options = {}) {
+  const homeDir = options.homeDir || process.env.AEGIS_HOME || os.homedir();
+  const globalCustom = loadGlobalCustomGuardrails(homeDir);
+  const cfgPath = path.join(cwd, '.guardrails.json');
+  const baseCfg = structuredClone(DEFAULT_CONFIG);
+  const userCfg = fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8')) : {};
+
+  const mergedFrozen = Array.from(
+    new Set([
+      ...(Array.isArray(userCfg.frozenPaths) ? userCfg.frozenPaths : baseCfg.frozenPaths),
+      ...(globalCustom.frozenPaths || []),
+    ])
+  );
+
+  const pairedList = [];
+  for (const p of [...(globalCustom.pairedSync || []), ...(userCfg.pairedSync || [])]) {
+    if (!p || !p.whenModified || !p.requireNoticeOrUpdated) continue;
+    const dup = pairedList.some(
+      (x) => x.whenModified === p.whenModified && x.requireNoticeOrUpdated === p.requireNoticeOrUpdated
+    );
+    if (!dup) pairedList.push(p);
+  }
+
+  const learnedMap = new Map();
+  for (const r of [...(globalCustom.learnedForbidPatterns || []), ...(userCfg.learnedForbidPatterns || [])]) {
+    if (r && r.pattern) learnedMap.set(r.id || r.pattern, r);
+  }
+
+  return {
+    ...baseCfg,
+    ...userCfg,
+    frozenPaths: mergedFrozen,
+    pairedSync: pairedList,
+    learnedForbidPatterns: Array.from(learnedMap.values()),
+    backend: {
+      ...DEFAULT_CONFIG.backend,
+      ...(userCfg.backend || {}),
+    },
+    frontend: {
+      ...DEFAULT_CONFIG.frontend,
+      ...(userCfg.frontend || {}),
+    },
+    commit: {
+      ...DEFAULT_CONFIG.commit,
+      ...(userCfg.commit || {}),
+    },
+    sql: {
+      ...DEFAULT_CONFIG.sql,
+      ...(userCfg.sql || {}),
+    },
+  };
+}
+
+function isFileMatchingLearnedDomain(relPath, domain) {
+  const norm = relPath.replace(/^\.\//, '');
+  if (
+    norm === '.guardrails.json' ||
+    norm === '.aegis' ||
+    norm.startsWith('.aegis/') ||
+    norm.includes('/.aegis/')
+  ) {
+    return false;
+  }
+  const ext = path.extname(norm).toLowerCase();
+  if (ext === '.md') return false;
+  if (domain === 'frontend') {
+    return ['.ts', '.tsx', '.js', '.jsx', '.vue', '.css', '.scss', '.html'].includes(ext);
+  }
+  if (domain === 'backend') {
+    return (
+      ['.go', '.py', '.sql', '.rs', '.java', '.kt', '.rb', '.php', '.js', '.ts'].includes(ext) &&
+      !/^(?:web|frontend|client|mobile|miniapp)\//.test(norm)
+    );
+  }
+  return true;
+}
+
+function gitStdout(cwd, args) {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 20 * 1024 * 1024,
+  });
+}
+
+function parseUnifiedDiff(diffText) {
+  const files = new Map();
+  let currentFile = null;
+
+  for (const line of diffText.split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      currentFile = null;
+      continue;
+    }
+    if (line.startsWith('+++ ')) {
+      const target = line.slice(4).trim();
+      if (target === '/dev/null') {
+        currentFile = null;
+      } else {
+        const clean = target.startsWith('b/') ? target.slice(2) : target;
+        currentFile = {
+          file: clean,
+          addedLines: [],
+          deletedCount: 0,
+        };
+        files.set(clean, currentFile);
+      }
+      continue;
+    }
+    if (!currentFile) continue;
+    if (line.startsWith('+') && !line.startsWith('+++')) {
+      currentFile.addedLines.push(line.slice(1));
+    } else if (line.startsWith('-') && !line.startsWith('---')) {
+      currentFile.deletedCount += 1;
+    }
+  }
+  return files;
+}
+
+function matchesPrefixOrSegment(relPath, rulePath) {
+  const normRel = relPath.replace(/^\.\//, '');
+  const normRule = rulePath.replace(/^\.\//, '');
+  if (!normRule) return false;
+  if (normRule.endsWith('/')) {
+    return normRel.startsWith(normRule) || normRel.includes('/' + normRule);
+  }
+  return normRel === normRule || normRel.endsWith('/' + normRule);
+}
+
+function getFileStatusList(cwd, staged) {
+  const args = staged || !hasHeadCommit(cwd)
+    ? ['diff', '--cached', '--name-status']
+    : ['diff', 'HEAD', '--name-status'];
+  const out = gitStdout(cwd, args).trim();
+  if (!out) return [];
+  return out.split('\n').map((line) => {
+    const parts = line.split('\t');
+    return {
+      status: parts[0],
+      file: parts[parts.length - 1],
+    };
+  });
+}
+
+function checkAddedDependencyLine(file, line) {
+  const base = path.basename(file);
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//')) return false;
+  if (base === 'go.mod') {
+    return /^\t?[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\/[^\s]+\s+v\d+/.test(line);
+  }
+  if (base === 'package.json') {
+    return /^"[^"]+"\s*:\s*"[\^~>=<\d]/.test(trimmed);
+  }
+  if (base === 'requirements.txt') {
+    return /^[a-zA-Z0-9_.-]+(?:[=<>!~]=|$)/.test(trimmed);
+  }
+  return false;
+}
+
+export function runGuardrailsCheck(cwd, options = {}) {
+  const {
+    staged = true,
+    strictWarnings = false,
+    strictStamp = false,
+    runExternalCli = true,
+  } = options;
+
+  const errors = [];
+  const warnings = [];
+  const infos = [];
+
+  if (!fs.existsSync(path.join(cwd, '.git')) && !execFileSyncSafeGitCheck(cwd)) {
+    return {
+      ok: false,
+      errors: ['目标目录不是 Git 仓库，无法执行 diff 门禁检查。'],
+      warnings,
+      infos,
+      changedFiles: [],
+    };
+  }
+
+  const config = loadGuardrailsConfig(cwd, { homeDir: options.homeDir });
+  const useStaged = staged || !hasHeadCommit(cwd);
+  const diffArgs = useStaged ? ['diff', '--cached', '-U0', '--no-color'] : ['diff', 'HEAD', '-U0', '--no-color'];
+  const diffText = gitStdout(cwd, diffArgs);
+  const parsedDiff = parseUnifiedDiff(diffText);
+  const statusList = getFileStatusList(cwd, useStaged);
+  const changedFiles = Array.from(new Set([
+    ...statusList.map((x) => x.file),
+    ...parsedDiff.keys(),
+  ]));
+
+  if (changedFiles.length === 0) {
+    infos.push('工作区/暂存区无代码变更，跳过增量门禁。');
+    return { ok: true, errors, warnings, infos, changedFiles };
+  }
+
+  const compiledPatterns = (config.forbidCodePatterns || []).map((pat) => new RegExp(pat));
+  const enableBackend = config.projectScope !== 'frontend' && config.backend?.enabled !== false;
+  const enableFrontend = config.projectScope !== 'backend' && config.frontend?.enabled !== false;
+
+  // 1. 路径冻结与反拷贝检查
+  for (const item of statusList) {
+    for (const frozen of config.frozenPaths || []) {
+      if (matchesPrefixOrSegment(item.file, frozen)) {
+        errors.push(`[冻结目录禁止修改] ${item.file} 命中冻结路径规则 "${frozen}"`);
+      }
+    }
+    if (item.status.startsWith('A')) {
+      for (const copyPat of config.forbidCopyPatterns || []) {
+        if (path.basename(item.file).includes(copyPat)) {
+          errors.push(`[反拷贝红线] 禁止新增复制粘贴型文件 "${item.file}" (命中 "${copyPat}")`);
+        }
+      }
+    }
+  }
+
+  // 2. 迁移注册检查（仅后端开启时执行）
+  if (enableBackend && config.sql?.migrationDir && config.sql?.migrationRegistryFile) {
+    const regAbs = path.join(cwd, config.sql.migrationRegistryFile);
+    if (fs.existsSync(regAbs)) {
+      const regText = fs.readFileSync(regAbs, 'utf8');
+      for (const item of statusList) {
+        if (
+          item.status.startsWith('A') &&
+          matchesPrefixOrSegment(item.file, config.sql.migrationDir) &&
+          item.file.endsWith('.sql')
+        ) {
+          const base = path.basename(item.file);
+          if (!regText.includes(base)) {
+            errors.push(`[孤儿迁移拦截] 新增迁移 ${item.file} 未注册到 ${config.sql.migrationRegistryFile}`);
+          }
+        }
+      }
+    }
+  }
+
+  // 3. 逐文件扫描 Diff 新增行与巨石文件净增上限
+  for (const [file, info] of parsedDiff.entries()) {
+    const abs = path.join(cwd, file);
+    if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+      const totalLines = fs.readFileSync(abs, 'utf8').split('\n').length;
+      const netGrowth = info.addedLines.length - info.deletedCount;
+      if (totalLines > config.monolithLineThreshold && netGrowth > config.monolithMaxNetGrowth) {
+        errors.push(
+          `[巨石文件防增肥] ${file} 共 ${totalLines} 行 (> ${config.monolithLineThreshold})，本次净增 +${netGrowth} 行超过上限 +${config.monolithMaxNetGrowth}，请拆分子文件。`
+        );
+      }
+    }
+
+    const ext = path.extname(file).toLowerCase();
+    const base = path.basename(file);
+    const isTestOrDts = /(?:\.test\.|\.spec\.|__tests__|\/test\/|\/tests\/|\.d\.ts$)/.test(file);
+    const isUiComponentOrPage =
+      /(?:^|\/)(?:components|pages|views)\//.test(file) && /\.(?:tsx|jsx|vue)$/.test(file);
+
+    for (const line of info.addedLines) {
+      const trimmed = line.trim();
+      const isCommentLine =
+        trimmed.startsWith('//') ||
+        trimmed.startsWith('*') ||
+        trimmed.startsWith('/*') ||
+        trimmed.startsWith('<!--');
+
+      // 3a-0. 通用 Git 冲突标记与调试断点残留检查
+      if (/^(?:<<<<<<<|=======|>>>>>>>)(?:\s|$)/.test(line)) {
+        errors.push(`[合并冲突残留] ${file} 存在未解决的 Git 冲突标记: ${trimmed.slice(0, 60)}`);
+      }
+      if (
+        (ext === '.ts' || ext === '.tsx' || ext === '.js' || ext === '.jsx' || ext === '.vue') &&
+        /^\s*debugger\s*;?\s*(?:\/\/.*)?$/.test(line)
+      ) {
+        errors.push(`[调试残留拦截] ${file} 严禁提交前端 debugger 断点`);
+      }
+      if (ext === '.py' && /\b(?:breakpoint\s*\(\s*\)|pdb\.set_trace\s*\(\s*\))/.test(line)) {
+        errors.push(`[调试残留拦截] ${file} 严禁提交 Python 调试断点`);
+      }
+
+      // 3a. 通用禁用正则（admin 硬编码 / 密钥）
+      for (const rx of compiledPatterns) {
+        if (rx.test(line)) {
+          errors.push(`[红线代码模式拦截] ${file} 新增行命中禁止模式 ${rx}: ${trimmed.slice(0, 100)}`);
+        }
+      }
+
+      // 3b. Linter 防作弊豁免检查
+      if (
+        /(?:\/\/\s*nolint|\/\*\s*eslint-disable|\/\/\s*eslint-disable|\/\/\s*@ts-ignore|\/\/\s*@ts-expect-error|#\s*noqa\b|ast-grep-ignore)/.test(
+          line
+        ) &&
+        !/(?:reason:|原因:)/i.test(line)
+      ) {
+        errors.push(`[防 Linter 作弊] ${file} 新增豁免注释但未附带 "reason:" / "原因:" 说明: ${trimmed.slice(0, 100)}`);
+      }
+
+      // 3c. 后端专属红线（SQL 四禁、Go 显式重锁、明文云存储、个人 replace 路径）
+      if (enableBackend) {
+        if (ext === '.sql') {
+          if (config.sql?.forbidTriggers && /\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:CONSTRAINT\s+)?(?:EVENT\s+)?TRIGGER\b/i.test(line)) {
+            errors.push(`[SQL 四禁 - 禁止触发器] ${file} 严禁新增数据库触发器: ${trimmed}`);
+          }
+          if (config.sql?.forbidFunctions && /\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE)\b/i.test(line)) {
+            errors.push(`[SQL 四禁 - 禁止存储过程/函数] ${file} 严禁新增服务端 SQL 函数/存储过程: ${trimmed}`);
+          }
+          if (config.sql?.forbidTableLocks && /\bLOCK\s+TABLE\b/i.test(line)) {
+            errors.push(`[SQL 四禁 - 禁止 LOCK TABLE] ${file} 严禁使用表级重锁: ${trimmed}`);
+          }
+          if (Array.isArray(config.sql?.highConcurrencyTablesForbidFk) && /\bREFERENCES\b/i.test(line)) {
+            for (const tbl of config.sql.highConcurrencyTablesForbidFk) {
+              if (new RegExp(`\\b${tbl}\\b`, 'i').test(line)) {
+                errors.push(`[SQL 四禁 - 高频表禁外键] ${file} 禁止对高频表 ${tbl} 新增外键引用: ${trimmed}`);
+              }
+            }
+          }
+        }
+
+        if (ext === '.go') {
+          if (
+            config.backend?.forbidExplicitRowLocks !== false &&
+            (/\bclause\.Locking\b/.test(line) || (/\bFOR\s+(?:UPDATE|SHARE)\b/i.test(line) && !/\bSKIP\s+LOCKED\b/i.test(line)))
+          ) {
+            errors.push(`[Go 显式重锁拦截] ${file} 禁止新增常规显式 FOR UPDATE/SHARE 行锁: ${trimmed.slice(0, 100)}`);
+          }
+          if (
+            config.backend?.forbidPlainHttpStorage !== false &&
+            /http:\/\/[^\s'"]*(?:aliyuncs\.com|myqcloud\.com|amazonaws\.com)/i.test(line)
+          ) {
+            errors.push(`[明文传输禁止] ${file} 禁止使用明文 http:// 云存储端点: ${trimmed.slice(0, 100)}`);
+          }
+        }
+
+        if (base === 'go.mod' && /\breplace\b.*=>\s*(?:\/Users\/|\/home\/|[A-Za-z]:[\\/])/.test(line)) {
+          errors.push(`[禁止个人绝对路径] go.mod replace 禁止写成本机绝对路径: ${trimmed}`);
+        }
+      }
+
+      // 3e. 未授权新增依赖告警/拦截
+      if (checkAddedDependencyLine(file, line)) {
+        const msg = `[依赖变更提醒] ${file} 新增外部依赖项，请确认已获用户审批并过四查: ${trimmed.slice(0, 90)}`;
+        if (config.strictDependencyGate) errors.push(msg);
+        else warnings.push(msg);
+      }
+
+      // 3f. 前端专属红线（裸 any / 组件裸请求 / 全局 body 监听 / XSS / display: none）
+      if (
+        enableFrontend &&
+        !isCommentLine &&
+        (ext === '.tsx' || ext === '.jsx' || ext === '.ts' || ext === '.js' || ext === '.vue')
+      ) {
+        if (
+          config.frontend?.forbidExplicitAny &&
+          !isTestOrDts &&
+          (ext === '.ts' || ext === '.tsx' || ext === '.vue') &&
+          /(?::\s*any\b|\bas\s+any\b|<\s*any\s*>|,\s*any\b)/.test(line) &&
+          !/(?:reason:|原因:)/i.test(line)
+        ) {
+          errors.push(
+            `[前端类型红线 - 禁裸 any] ${file} 业务代码禁止新增无边界 any，请定义精确接口或使用 unknown 窄化: ${trimmed.slice(0, 90)}`
+          );
+        }
+
+        if (
+          config.frontend?.forbidDirectFetchInComponents &&
+          isUiComponentOrPage &&
+          /(?:^|[^.\w$])(?:window\.)?fetch\s*\(|\baxios(?:\.(?:get|post|put|delete|patch|request))?\s*\(/.test(line)
+        ) {
+          errors.push(
+            `[前端分层红线 - 禁组件裸请求] ${file} 页面/展示组件严禁直接裸调 fetch/axios，必须收敛至统一 services/api 请求层`
+          );
+        }
+
+        if (
+          config.frontend?.forbidBodyMutationObserver &&
+          /\.observe\s*\(\s*document\.(?:body|documentElement)\b/.test(line)
+        ) {
+          errors.push(
+            `[前端作用域红线] ${file} 严禁向 document.body/documentElement 挂载全局 Observer 污染全站`
+          );
+        }
+
+        if (config.frontend?.warnDangerousHtml && /\bdangerouslySetInnerHTML\b|\bv-html\s*=/.test(line)) {
+          warnings.push(`[前端 XSS 风险核查] ${file} 使用了原始 HTML 注入，请确认已完成白名单消毒: ${trimmed.slice(0, 90)}`);
+        }
+
+        if (config.frontend?.warnInlineDisplayNone !== false && /display\s*:\s*['"]none['"]/.test(line)) {
+          warnings.push(`[疑似假删除死代码] ${file} 出现内联 display: 'none'，请确认非隐藏废弃组件: ${trimmed.slice(0, 90)}`);
+        }
+      }
+
+      // 3g. 自进化沉淀 0-Token 物理红线检查（跳过 .guardrails.json 与 .aegis/ 防自锁）
+      if (!isCommentLine && !/(?:reason:|原因:)/i.test(line)) {
+        for (const rule of config.learnedForbidPatterns || []) {
+          if (!rule?.pattern) continue;
+          if (rule.domain === 'backend' && !enableBackend) continue;
+          if (rule.domain === 'frontend' && !enableFrontend) continue;
+          if (!isFileMatchingLearnedDomain(file, rule.domain)) continue;
+          try {
+            if (new RegExp(rule.pattern).test(line)) {
+              errors.push(
+                `[自进化沉淀拦截 ${rule.id}] ${file} 命中沉淀红线「${rule.title}」(${rule.reason}): ${trimmed.slice(0, 90)}`
+              );
+            }
+          } catch {
+            // ignore broken custom regex
+          }
+        }
+      }
+    }
+  }
+
+  // 4. 配对同步文件检查
+  for (const pair of config.pairedSync || []) {
+    if (changedFiles.includes(pair.whenModified) && !changedFiles.includes(pair.requireNoticeOrUpdated)) {
+      const msg = `[契约未同步] 修改了 ${pair.whenModified}，但未同步更新 ${pair.requireNoticeOrUpdated}`;
+      if (pair.strict) errors.push(msg);
+      else warnings.push(msg);
+    }
+  }
+
+  // 5. 独立审查印章检查
+  if (strictStamp || config.requireReviewStamp) {
+    const stampCheck = verifyReviewStamp(cwd, { staged: useStaged });
+    if (!stampCheck.valid) {
+      errors.push(`[未通过独立审查印章校验] ${stampCheck.reason}`);
+    } else {
+      infos.push(`审查印章有效 (reviewer=${stampCheck.stamp.reviewer}, hash=${stampCheck.stamp.diffHash.slice(0, 12)})`);
+    }
+  }
+
+  // 6. 可选开源离线 CLI 调度（全部套进 runOfflineSync 物理断网笼子）
+  if (runExternalCli) {
+    runOptionalOfflineScanners(cwd, changedFiles, useStaged, errors, infos);
+  }
+
+  const ok = errors.length === 0 && (!strictWarnings || warnings.length === 0);
+  return { ok, errors, warnings, infos, changedFiles };
+}
+
+function execFileSyncSafeGitCheck(cwd) {
+  try {
+    execFileSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd, stdio: 'pipe' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function runOptionalOfflineScanners(cwd, changedFiles, useStaged, errors, infos) {
+  if (useStaged) {
+    if (whichSync('gitleaks')) {
+      const res = runOfflineSync('gitleaks', ['protect', '--staged', '--redact', '--no-banner'], { cwd });
+      if (res.status !== 0) {
+        errors.push(`[gitleaks 密钥拦截]\n${(res.stdout + '\n' + res.stderr).trim()}`);
+      } else {
+        infos.push(`gitleaks 离线密钥扫描通过 (${res.sandboxed ? 'kernel-offline' : 'env-offline'})`);
+      }
+    } else {
+      infos.push('可选 CLI 未安装，跳过 gitleaks（已使用内置正则密钥拦截兜底）');
+    }
+  }
+
+  const sgBin = whichSync('ast-grep') || whichSync('sg');
+  const hasAstConfig = fs.existsSync(path.join(cwd, 'sgconfig.yml')) || fs.existsSync(path.join(cwd, '.ast-grep'));
+  const codeFiles = changedFiles.filter((f) => /\.(go|ts|tsx|js|jsx|py)$/.test(f) && fs.existsSync(path.join(cwd, f)));
+  if (sgBin && hasAstConfig && codeFiles.length > 0) {
+    const res = runOfflineSync(sgBin, ['scan', ...codeFiles], { cwd });
+    if (res.status !== 0) {
+      errors.push(`[ast-grep AST 规则拦截]\n${(res.stdout + '\n' + res.stderr).trim()}`);
+    } else {
+      infos.push(`ast-grep 离线扫描 ${codeFiles.length} 个文件通过`);
+    }
+  }
+
+  const sqlFiles = changedFiles.filter((f) => f.endsWith('.sql') && fs.existsSync(path.join(cwd, f)));
+  if (sqlFiles.length > 0 && whichSync('squawk')) {
+    const res = runOfflineSync('squawk', sqlFiles, { cwd });
+    if (res.status !== 0) {
+      errors.push(`[squawk SQL 锁表检查拦截]\n${(res.stdout + '\n' + res.stderr).trim()}`);
+    } else {
+      infos.push(`squawk 离线检查 ${sqlFiles.length} 个 SQL 文件通过`);
+    }
+  }
+
+  const pyFiles = changedFiles.filter((f) => f.endsWith('.py') && fs.existsSync(path.join(cwd, f)));
+  if (pyFiles.length > 0 && whichSync('ruff')) {
+    const res = runOfflineSync('ruff', ['check', ...pyFiles], { cwd });
+    if (res.status !== 0) {
+      errors.push(`[ruff Python 检查拦截]\n${(res.stdout + '\n' + res.stderr).trim()}`);
+    } else {
+      infos.push(`ruff 离线检查 ${pyFiles.length} 个 Python 文件通过`);
+    }
+  }
+}
