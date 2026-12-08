@@ -1,0 +1,742 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  extractCommitMessagesFromGitCommand,
+  validateCommitMessage,
+} from '../core/commit-check.mjs';
+import { runDoctor } from '../core/doctor.mjs';
+import { evaluatePreToolHook, formatPreToolResponse } from '../core/hook-router.mjs';
+import { initProject } from '../core/init-project.mjs';
+import { installGlobal, uninstallGlobal } from '../core/install-global.mjs';
+import {
+  learnRule,
+  listLearnedRules,
+  promoteLearnedRule,
+  removeLearnedRule,
+} from '../core/learn.mjs';
+import { buildReviewPacket, verifyReviewStamp, writeReviewStamp } from '../core/review-pack.mjs';
+import { runGuardrailsCheck } from '../core/verify-guardrails.mjs';
+
+function makeTmpDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function initGitRepo(dir) {
+  execFileSync('git', ['init'], { cwd: dir, stdio: 'pipe' });
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir, stdio: 'pipe' });
+  execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir, stdio: 'pipe' });
+  fs.writeFileSync(path.join(dir, 'README.md'), '# demo\n', 'utf8');
+  execFileSync('git', ['add', 'README.md'], { cwd: dir, stdio: 'pipe' });
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'pipe' });
+}
+
+test('hook-router: 拦截 Antigravity MCP 批量改写冻结目录、拷贝文件与密钥，全局壳文件弹窗确认', () => {
+  const repo = makeTmpDir('aegis-hook-');
+  try {
+    const frozenRes = evaluatePreToolHook(
+      {
+        toolCall: {
+          name: 'mcp_agy-fast_fast_apply_edits',
+          args: {
+            cwd: repo,
+            edits: JSON.stringify([{ path: 'legacy/old.ts', create: 'export const x = 1;' }]),
+          },
+        },
+      },
+      { cwd: repo }
+    );
+    assert.equal(frozenRes.decision, 'deny');
+    assert.match(frozenRes.reason, /路径冻结锁/);
+
+    const copyRes = evaluatePreToolHook({
+      toolCall: {
+        name: 'write_file',
+        args: { Path: path.join(repo, 'src/worker_copy.py'), Content: 'print(1)' },
+      },
+      cwd: repo,
+    });
+    assert.equal(copyRes.decision, 'deny');
+    assert.match(copyRes.reason, /反拷贝红线/);
+
+    const fakeKey = 'sk-' + 'proj-' + 'ABCDEFGHIJKLMNOPQRSTUVWX';
+    const secretRes = evaluatePreToolHook({
+      toolCall: {
+        name: 'edit_file',
+        args: { Path: path.join(repo, 'src/cfg.ts'), Replacement: `const k = "${fakeKey}"` },
+      },
+      cwd: repo,
+    });
+    assert.equal(secretRes.decision, 'deny');
+    assert.match(secretRes.reason, /密钥防泄漏/);
+
+    const shellRes = evaluatePreToolHook({
+      toolCall: {
+        name: 'edit_file',
+        args: { Path: path.join(repo, 'web/src/App.tsx'), Replacement: 'export default function App(){}' },
+      },
+      cwd: repo,
+    });
+    assert.equal(shellRes.decision, 'force_ask');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('hook-router: 拦截 Claude/Codex 作弊与危险开源外联命令，且放行安全命令', () => {
+  const noVerify = evaluatePreToolHook({
+    hook_event_name: 'PreToolUse',
+    tool_name: 'Bash',
+    tool_input: { command: 'git commit --no-verify -m "skip"' },
+  });
+  assert.equal(noVerify.decision, 'deny');
+  const claudeOut = formatPreToolResponse(noVerify, noVerify.host);
+  assert.equal(claudeOut.hookSpecificOutput.permissionDecision, 'deny');
+
+  const lefthookZero = evaluatePreToolHook({
+    tool_name: 'Bash',
+    tool_input: { command: 'LEFTHOOK=0 git commit -m "bypass"' },
+  });
+  assert.equal(lefthookZero.decision, 'deny');
+
+  const tachUpload = evaluatePreToolHook({
+    tool_name: 'Bash',
+    tool_input: { command: 'tach show' },
+  });
+  assert.equal(tachUpload.decision, 'deny');
+
+  const tachMermaid = evaluatePreToolHook({
+    tool_name: 'Bash',
+    tool_input: { command: 'tach show --mermaid' },
+  });
+  assert.equal(tachMermaid.decision, 'allow');
+
+  const squawkUpload = evaluatePreToolHook({
+    tool_name: 'Bash',
+    tool_input: { command: 'squawk upload migration.sql' },
+  });
+  assert.equal(squawkUpload.decision, 'deny');
+
+  const gitnexusLatest = evaluatePreToolHook({
+    tool_name: 'Bash',
+    tool_input: { command: 'npx -y gitnexus@latest analyze' },
+  });
+  assert.equal(gitnexusLatest.decision, 'deny');
+
+  const safeCommit = evaluatePreToolHook({
+    tool_name: 'Bash',
+    tool_input: { command: 'git commit -m "fix: valid change"' },
+  });
+  assert.equal(safeCommit.decision, 'allow');
+});
+
+test('hook-router: code-auditor 物理只读锁拦截写操作并放行只读检查', () => {
+  const blockEdit = evaluatePreToolHook(
+    { toolCall: { name: 'edit_file', args: { Path: 'a.go', Replacement: 'x' } } },
+    { readonly: true }
+  );
+  assert.equal(blockEdit.decision, 'deny');
+
+  const blockSed = evaluatePreToolHook(
+    { toolCall: { name: 'run_command', args: { CommandLine: 'sed -i "" "s/a/b/" main.go' } } },
+    { readonly: true }
+  );
+  assert.equal(blockSed.decision, 'deny');
+
+  const blockRedirect = evaluatePreToolHook(
+    { toolCall: { name: 'run_command', args: { CommandLine: 'echo hi > out.txt' } } },
+    { readonly: true }
+  );
+  assert.equal(blockRedirect.decision, 'deny');
+
+  const allowDiff = evaluatePreToolHook(
+    { toolCall: { name: 'run_command', args: { CommandLine: 'git diff --stat && git status --short' } } },
+    { readonly: true }
+  );
+  assert.equal(allowDiff.decision, 'allow');
+});
+
+test('verify-guardrails & review-pack: 精准拦截 SQL 触发器、孤儿迁移、巨石净增超限、无理由 nolint 与审查印章失效', () => {
+  const repo = makeTmpDir('aegis-repo-');
+  try {
+    initGitRepo(repo);
+    fs.writeFileSync(
+      path.join(repo, '.guardrails.json'),
+      JSON.stringify({
+        sql: {
+          migrationDir: 'src/models/migrations/',
+          migrationRegistryFile: 'src/cmd/migrate/migrate.go',
+          forbidTriggers: true,
+          forbidFunctions: true,
+          forbidTableLocks: true,
+        },
+      }),
+      'utf8'
+    );
+    fs.mkdirSync(path.join(repo, 'src/models/migrations'), { recursive: true });
+    fs.mkdirSync(path.join(repo, 'src/cmd/migrate'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'src/cmd/migrate/migrate.go'), 'package main\nvar migrations = []string{}\n', 'utf8');
+
+    // 创建 >1500 行存量巨石文件
+    const bigLines = Array.from({ length: 1520 }, (_, i) => `func fn${i}() {}`).join('\n') + '\n';
+    fs.writeFileSync(path.join(repo, 'src/big.go'), bigLines, 'utf8');
+    execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' });
+    execFileSync('git', ['commit', '-m', 'add baseline monolith'], { cwd: repo, stdio: 'pipe' });
+
+    // 1. 触发违规：SQL TRIGGER + 漏注册迁移 + 巨石净增 +35 行 + 无理由 nolint + 硬编码 admin
+    fs.writeFileSync(
+      path.join(repo, 'src/models/migrations/20261208_bad.sql'),
+      'CREATE TRIGGER bad_trg AFTER INSERT ON events FOR EACH ROW EXECUTE FUNCTION foo();\n',
+      'utf8'
+    );
+    const extra35 = Array.from({ length: 35 }, (_, i) => `func extra${i}() {}`).join('\n') + '\n';
+    fs.appendFileSync(path.join(repo, 'src/big.go'), extra35, 'utf8');
+    fs.writeFileSync(path.join(repo, 'src/lock.go'), 'package src\n//nolint:errcheck\nfunc x(){}\n', 'utf8');
+    fs.writeFileSync(path.join(repo, 'web_check.ts'), "const ok = user?.username === 'admin';\n", 'utf8');
+
+    execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' });
+    const badRes = runGuardrailsCheck(repo, { staged: true, runExternalCli: false });
+    assert.equal(badRes.ok, false);
+    assert.ok(badRes.errors.some((e) => e.includes('禁止触发器')));
+    assert.ok(badRes.errors.some((e) => e.includes('孤儿迁移拦截')));
+    assert.ok(badRes.errors.some((e) => e.includes('巨石文件防增肥')));
+    assert.ok(badRes.errors.some((e) => e.includes('防 Linter 作弊')));
+    assert.ok(badRes.errors.some((e) => e.includes('红线代码模式拦截')));
+
+    // 2. 修复为合法变更（带 reason 的 nolint、巨石文件只增 5 行、干净 SQL 注册）
+    execFileSync('git', ['reset', '--hard', 'HEAD'], { cwd: repo, stdio: 'pipe' });
+    execFileSync('git', ['clean', '-fd'], { cwd: repo, stdio: 'pipe' });
+    fs.mkdirSync(path.join(repo, 'src/models/migrations'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'src/models/migrations/20261208_ok.sql'),
+      'CREATE INDEX CONCURRENTLY idx_ok ON events(id);\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(repo, 'src/cmd/migrate/migrate.go'),
+      'package main\nvar migrations = []string{"20261208_ok.sql"}\n',
+      'utf8'
+    );
+    fs.appendFileSync(path.join(repo, 'src/big.go'), 'func okSmall() {}\n', 'utf8');
+    fs.writeFileSync(
+      path.join(repo, 'src/clean.go'),
+      'package src\n//nolint:errcheck // reason: best-effort response close\nfunc clean(){}\n',
+      'utf8'
+    );
+    execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' });
+
+    const okRes = runGuardrailsCheck(repo, { staged: true, runExternalCli: false });
+    assert.equal(okRes.ok, true, `Unexpected errors: ${okRes.errors.join('; ')}`);
+
+    // 3. 测试审查上下文包与印章机制
+    const packet = buildReviewPacket(repo, { staged: true });
+    assert.match(packet, /src\/big\.go/);
+    writeReviewStamp(repo, { staged: true, reviewer: 'code-auditor' });
+    assert.equal(verifyReviewStamp(repo, { staged: true }).valid, true);
+    assert.equal(runGuardrailsCheck(repo, { staged: true, strictStamp: true, runExternalCli: false }).ok, true);
+
+    // 审完再偷改一行，印章必须立即失效
+    fs.appendFileSync(path.join(repo, 'src/clean.go'), '// sneaky edit\n', 'utf8');
+    execFileSync('git', ['add', 'src/clean.go'], { cwd: repo, stdio: 'pipe' });
+    assert.equal(verifyReviewStamp(repo, { staged: true }).valid, false);
+    assert.equal(runGuardrailsCheck(repo, { staged: true, strictStamp: true, runExternalCli: false }).ok, false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('init, installGlobal & uninstallGlobal: 在隔离假 HOME 中验证三端挂载与干净卸载，绝不污染真实宿主环境', () => {
+  const fakeHome = makeTmpDir('aegis-home-');
+  const fakeRepo = makeTmpDir('aegis-init-');
+  try {
+    // 预设现有 Codex 与 Claude Hook（验证无损合并）
+    fs.mkdirSync(path.join(fakeHome, '.codex'), { recursive: true });
+    fs.mkdirSync(path.join(fakeHome, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(fakeHome, '.codex', 'config.toml'), 'model = "gpt-6"\nmodel_reasoning_effort = "low"\n');
+    fs.writeFileSync(
+      path.join(fakeHome, '.codex', 'hooks.json'),
+      JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'SuperIsland' }] }] } })
+    );
+    fs.writeFileSync(
+      path.join(fakeHome, '.claude', 'settings.json'),
+      JSON.stringify({ hooks: { SessionStart: [{ matcher: '', hooks: [{ type: 'command', command: 'Agent HUD Open' }] }] } })
+    );
+
+    installGlobal({ homeDir: fakeHome });
+
+    assert.equal(fs.existsSync(path.join(fakeHome, '.aegis/bin/aegis.mjs')), true);
+    assert.equal(fs.existsSync(path.join(fakeHome, '.gemini/config/plugins/aegis/plugin.json')), true);
+    assert.equal(fs.existsSync(path.join(fakeHome, '.gemini/config/plugins/aegis/skills/code-review/SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(fakeHome, '.gemini/config/plugins/aegis/skills/task-breakdown/SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(fakeHome, '.gemini/config/plugins/aegis/skills/aegis-learn/SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(fakeHome, '.claude/agents/code-auditor.md')), true);
+
+    const codexToml = fs.readFileSync(path.join(fakeHome, '.codex/config.toml'), 'utf8');
+    assert.match(codexToml, /model_reasoning_effort\s*=\s*"high"/);
+
+    const codexHooks = JSON.parse(fs.readFileSync(path.join(fakeHome, '.codex/hooks.json'), 'utf8'));
+    assert.equal(codexHooks.hooks.PreToolUse.length, 2);
+    assert.equal(codexHooks.hooks.PreToolUse[0].hooks[0].command, 'SuperIsland');
+
+    const claudeSettings = JSON.parse(fs.readFileSync(path.join(fakeHome, '.claude/settings.json'), 'utf8'));
+    assert.equal(claudeSettings.hooks.SessionStart[0].hooks[0].command, 'Agent HUD Open');
+    assert.equal(claudeSettings.hooks.PreToolUse.length, 1);
+
+    const doc = runDoctor({ homeDir: fakeHome });
+    assert.equal(doc.agentMounts.antigravityPlugin, true);
+    assert.equal(doc.agentMounts.codexGlobalRules, true);
+    assert.equal(doc.agentMounts.claudeGlobalRules, true);
+    assert.equal(doc.agentMounts.claudeAuditorAgent, true);
+
+    // 验证 initProject
+    initGitRepo(fakeRepo);
+    fs.writeFileSync(path.join(fakeRepo, 'go.mod'), 'module example.com/demo\n\ngo 1.24\n');
+    const initRes = initProject(fakeRepo);
+    assert.ok(initRes.written.some((p) => p.endsWith('AGENTS.md')));
+    assert.ok(initRes.written.some((p) => p.endsWith('.guardrails.json')));
+    assert.equal(execFileSync('git', ['config', '--get', 'core.hooksPath'], { cwd: fakeRepo, encoding: 'utf8' }).trim(), '.githooks');
+
+    // 验证开源团队可移植性：生成的仓库文件绝不泄漏本机个人绝对路径
+    const generatedAgents = fs.readFileSync(path.join(fakeRepo, 'AGENTS.md'), 'utf8');
+    const generatedPreCommit = fs.readFileSync(path.join(fakeRepo, '.githooks', 'pre-commit'), 'utf8');
+    assert.equal(generatedAgents.includes(os.homedir()), false);
+    assert.equal(generatedPreCommit.includes(os.homedir()), false);
+
+    // 验证卸载后保留原有钩子
+    uninstallGlobal({ homeDir: fakeHome });
+    assert.equal(fs.existsSync(path.join(fakeHome, '.gemini/config/plugins/aegis')), false);
+    const codexHooksAfter = JSON.parse(fs.readFileSync(path.join(fakeHome, '.codex/hooks.json'), 'utf8'));
+    assert.equal(codexHooksAfter.hooks.PreToolUse.length, 1);
+    assert.equal(codexHooksAfter.hooks.PreToolUse[0].hooks[0].command, 'SuperIsland');
+
+    // 确认真实宿主环境未被触碰挂载
+    assert.equal(fs.existsSync(path.join(os.homedir(), '.gemini/config/plugins/aegis')), false);
+  } finally {
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+    fs.rmSync(fakeRepo, { recursive: true, force: true });
+  }
+});
+
+test('open-source packaging: index.mjs 编程导出、根目录原生 plugin.json 与 hooks.json 动态解析均可正常执行', async () => {
+  const pkgRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const api = await import('../index.mjs');
+  for (const fn of [
+    'validateCommitMessage',
+    'extractCommitMessagesFromGitCommand',
+    'evaluatePreToolHook',
+    'formatPreToolResponse',
+    'runGuardrailsCheck',
+    'buildReviewPacket',
+    'writeReviewStamp',
+    'verifyReviewStamp',
+    'runOfflineSync',
+    'initProject',
+    'installGlobal',
+    'uninstallGlobal',
+    'runDoctor',
+    'learnRule',
+    'listLearnedRules',
+    'promoteLearnedRule',
+    'removeLearnedRule',
+    'loadGlobalCustomGuardrails',
+  ]) {
+    assert.equal(typeof api[fn], 'function', `Expected export ${fn}`);
+  }
+
+  const pluginJson = JSON.parse(fs.readFileSync(path.join(pkgRoot, 'plugin.json'), 'utf8'));
+  assert.equal(pluginJson.name, 'aegis');
+
+  const hooksJson = JSON.parse(fs.readFileSync(path.join(pkgRoot, 'hooks.json'), 'utf8'));
+  const hookCmd = hooksJson['aegis-pre-tool'].PreToolUse[0].hooks[0].command;
+  const shellRes = execFileSync(
+    process.platform === 'win32' ? 'cmd' : 'sh',
+    process.platform === 'win32' ? ['/c', hookCmd] : ['-c', hookCmd],
+    {
+      cwd: pkgRoot,
+      env: { ...process.env, PLUGIN_ROOT: pkgRoot },
+      input: JSON.stringify({
+        toolCall: { name: 'run_command', args: { CommandLine: 'git commit --no-verify -m x' } },
+      }),
+      encoding: 'utf8',
+    }
+  );
+  const parsed = JSON.parse(shellRes.trim());
+  assert.equal(parsed.decision, 'deny');
+});
+
+test('commit-check & PreToolUse: 校验提交报文规范、拦截敷衍水词与 refactor 混提', () => {
+  assert.equal(validateCommitMessage('feat(backend): add short-tx lock timeout guard').ok, true);
+  assert.equal(validateCommitMessage('fix(frontend): abort stale request on tenant switch').ok, true);
+  assert.equal(validateCommitMessage("Merge branch 'main' into dev").ok, true);
+
+  for (const bad of [
+    'fix: bug',
+    'fix(api): update',
+    'wip',
+    'update login logic',
+    'refactor(core): split handler and fix bug',
+    'feat(api): ' + 'a'.repeat(70),
+  ]) {
+    assert.equal(validateCommitMessage(bad).ok, false, `Expected reject for: ${bad}`);
+  }
+
+  assert.equal(extractCommitMessagesFromGitCommand('git commit -m "fix bug"'), 'fix bug');
+  const badHook = evaluatePreToolHook({
+    tool_name: 'Bash',
+    tool_input: { command: 'git commit -m "fix bug"' },
+  });
+  assert.equal(badHook.decision, 'deny');
+  assert.match(badHook.reason, /提交规范门禁/);
+
+  const goodHook = evaluatePreToolHook({
+    tool_name: 'Bash',
+    tool_input: { command: 'git commit -m "fix(auth): enforce fail-closed tenant scope check"' },
+  });
+  assert.equal(goodHook.decision, 'allow');
+});
+
+test('verify-guardrails 分端门禁与反误报: 精准拦裸 any / 组件裸 fetch / body 监听 / debugger / 冲突，且不误伤 company/many/prefetch', () => {
+  const repo = makeTmpDir('aegis-fe-');
+  try {
+    initGitRepo(repo);
+    fs.writeFileSync(
+      path.join(repo, '.guardrails.json'),
+      JSON.stringify({ projectScope: 'frontend' }),
+      'utf8'
+    );
+    fs.mkdirSync(path.join(repo, 'web/src/components'), { recursive: true });
+
+    // 1. 违规前端改动 + 合并冲突标记 + debugger + SQL (在 frontend scope 下不应误报 SQL)
+    fs.writeFileSync(
+      path.join(repo, 'web/src/components/UserCard.tsx'),
+      [
+        'export function UserCard() {',
+        '  const payload: any = {};',
+        '  debugger;',
+        "  observer.observe(document.body, { childList: true });",
+        "  return fetch('/api/users');",
+        '}',
+        '<<<<<<< HEAD',
+      ].join('\n') + '\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(repo, 'sample.sql'),
+      'CREATE TRIGGER ignored_in_frontend_scope AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();\n',
+      'utf8'
+    );
+    execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' });
+
+    const feBad = runGuardrailsCheck(repo, { staged: true, runExternalCli: false });
+    assert.equal(feBad.ok, false);
+    assert.ok(feBad.errors.some((e) => e.includes('禁裸 any')));
+    assert.ok(feBad.errors.some((e) => e.includes('禁组件裸请求')));
+    assert.ok(feBad.errors.some((e) => e.includes('前端作用域红线')));
+    assert.ok(feBad.errors.some((e) => e.includes('调试残留拦截')));
+    assert.ok(feBad.errors.some((e) => e.includes('合并冲突残留')));
+    assert.equal(feBad.errors.some((e) => e.includes('禁止触发器')), false);
+
+    // 2. 反误报测试：company / many / anyway / prefetchData / reason 豁免 any 必须全绿通过
+    execFileSync('git', ['reset', '--hard', 'HEAD'], { cwd: repo, stdio: 'pipe' });
+    execFileSync('git', ['clean', '-fd'], { cwd: repo, stdio: 'pipe' });
+    fs.mkdirSync(path.join(repo, 'web/src/components'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'web/src/components/UserCard.tsx'),
+      [
+        'type Summary = { company: string; many: number; anyway: boolean };',
+        'function prefetchData() { return 1; }',
+        'export function UserCard(props: Summary) {',
+        '  const legacy: any = props; // reason: legacy third-party type shim',
+        '  return prefetchData() + (legacy.many ?? 0);',
+        '}',
+      ].join('\n') + '\n',
+      'utf8'
+    );
+    execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' });
+    const feClean = runGuardrailsCheck(repo, { staged: true, runExternalCli: false });
+    assert.equal(feClean.ok, true, `False positive errors: ${feClean.errors.join('; ')}`);
+
+    // 3. backend scope 下不误拦前端规则
+    fs.writeFileSync(
+      path.join(repo, '.guardrails.json'),
+      JSON.stringify({ projectScope: 'backend' }),
+      'utf8'
+    );
+    fs.writeFileSync(path.join(repo, 'web/src/components/Bad.tsx'), 'const x: any = 1;\n', 'utf8');
+    execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' });
+    const beSkipFe = runGuardrailsCheck(repo, { staged: true, runExternalCli: false });
+    assert.equal(beSkipFe.errors.some((e) => e.includes('禁裸 any')), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('initProject 三种形态 (backend / frontend / fullstack) 自动识别、子目录物理隔离与双 git hook 生成', () => {
+  const beDir = makeTmpDir('aegis-init-be-');
+  const feDir = makeTmpDir('aegis-init-fe-');
+  const fsDir = makeTmpDir('aegis-init-fs-');
+  try {
+    // 1. 纯后端：零前端残留
+    initGitRepo(beDir);
+    fs.writeFileSync(path.join(beDir, 'go.mod'), 'module example.com/be\n\ngo 1.24\n');
+    const beRes = initProject(beDir);
+    assert.equal(beRes.scope, 'backend');
+    const beAgents = fs.readFileSync(path.join(beDir, 'AGENTS.md'), 'utf8');
+    assert.match(beAgents, /纯后端工程适配卡/);
+    assert.equal(beAgents.includes('App.tsx'), false);
+    const beGuard = JSON.parse(fs.readFileSync(path.join(beDir, '.guardrails.json'), 'utf8'));
+    assert.equal(beGuard.projectScope, 'backend');
+    assert.equal(beGuard.frontend.enabled, false);
+    assert.equal(beGuard.forbidCodePatterns.some((p) => p.includes('username')), false);
+    assert.equal(fs.existsSync(path.join(beDir, '.ast-grep/rules/aegis-backend.yml')), true);
+    assert.equal(fs.existsSync(path.join(beDir, '.ast-grep/rules/aegis-frontend.yml')), false);
+    assert.equal(fs.existsSync(path.join(beDir, '.githooks/commit-msg')), true);
+
+    // 2. 纯前端：零数据库/SQL/Go/Python 残留
+    initGitRepo(feDir);
+    fs.writeFileSync(
+      path.join(feDir, 'package.json'),
+      JSON.stringify({ name: 'pure-fe', dependencies: { react: '^19.0.0' } })
+    );
+    const feRes = initProject(feDir);
+    assert.equal(feRes.scope, 'frontend');
+    const feAgents = fs.readFileSync(path.join(feDir, 'AGENTS.md'), 'utf8');
+    assert.match(feAgents, /纯前端/);
+    assert.equal(feAgents.includes('WithShortTx'), false);
+    const feGuard = JSON.parse(fs.readFileSync(path.join(feDir, '.guardrails.json'), 'utf8'));
+    assert.equal(feGuard.projectScope, 'frontend');
+    assert.equal('sql' in feGuard, false);
+    assert.equal(feGuard.backend.enabled, false);
+    assert.equal(fs.existsSync(path.join(feDir, '.ast-grep/rules/aegis-frontend.yml')), true);
+    assert.equal(fs.existsSync(path.join(feDir, '.ast-grep/rules/aegis-backend.yml')), false);
+    const feLefthook = fs.readFileSync(path.join(feDir, 'lefthook.yml'), 'utf8');
+    assert.equal(feLefthook.includes('gofmt'), false);
+    assert.equal(feLefthook.includes('ruff'), false);
+
+    // 3. 全栈 Monorepo (server/go.mod + web/package.json)：双向子目录隔离 + 双端 AST 规则
+    initGitRepo(fsDir);
+    fs.mkdirSync(path.join(fsDir, 'server'), { recursive: true });
+    fs.writeFileSync(path.join(fsDir, 'server/go.mod'), 'module example.com/fs\n\ngo 1.24\n');
+    fs.mkdirSync(path.join(fsDir, 'web'), { recursive: true });
+    fs.writeFileSync(
+      path.join(fsDir, 'web/package.json'),
+      JSON.stringify({ name: 'fs-web', dependencies: { react: '^19.0.0' } })
+    );
+    const fsRes = initProject(fsDir);
+    assert.equal(fsRes.scope, 'fullstack');
+    assert.equal(fs.existsSync(path.join(fsDir, 'AGENTS.md')), true);
+    assert.equal(fs.existsSync(path.join(fsDir, 'server/AGENTS.md')), true);
+    assert.equal(fs.existsSync(path.join(fsDir, 'web/AGENTS.md')), true);
+    assert.equal(fs.existsSync(path.join(fsDir, '.ast-grep/rules/aegis-backend.yml')), true);
+    assert.equal(fs.existsSync(path.join(fsDir, '.ast-grep/rules/aegis-frontend.yml')), true);
+    const subBeAgents = fs.readFileSync(path.join(fsDir, 'server/AGENTS.md'), 'utf8');
+    const subFeAgents = fs.readFileSync(path.join(fsDir, 'web/AGENTS.md'), 'utf8');
+    assert.match(subBeAgents, /后端专属规范卡/);
+    assert.match(subFeAgents, /前端专属规范卡/);
+    assert.equal(subFeAgents.includes(os.homedir()), false);
+
+    // 4. 验证六件套标准包齐全且规则/技能内容一致
+    const pkgRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+    for (const stdFile of [
+      'TASK_BREAKDOWN_STANDARD.md',
+      'BACKEND_STANDARD.md',
+      'FRONTEND_STANDARD.md',
+      'COLLABORATION_STANDARD.md',
+      'WORKFLOW_AND_COMMIT_STANDARD.md',
+      'SELF_EVOLUTION_STANDARD.md',
+    ]) {
+      assert.equal(fs.existsSync(path.join(pkgRoot, 'templates/standards', stdFile)), true, `Missing ${stdFile}`);
+    }
+    assert.equal(
+      fs.readFileSync(path.join(pkgRoot, 'templates/GLOBAL_AGENTS.md'), 'utf8'),
+      fs.readFileSync(path.join(pkgRoot, 'rules/AGENTS.md'), 'utf8')
+    );
+    assert.equal(
+      fs.readFileSync(path.join(pkgRoot, 'templates/task-breakdown-skill.md'), 'utf8'),
+      fs.readFileSync(path.join(pkgRoot, 'skills/task-breakdown/SKILL.md'), 'utf8')
+    );
+    assert.equal(
+      fs.readFileSync(path.join(pkgRoot, 'templates/aegis-learn-skill.md'), 'utf8'),
+      fs.readFileSync(path.join(pkgRoot, 'skills/aegis-learn/SKILL.md'), 'utf8')
+    );
+  } finally {
+    fs.rmSync(beDir, { recursive: true, force: true });
+    fs.rmSync(feDir, { recursive: true, force: true });
+    fs.rmSync(fsDir, { recursive: true, force: true });
+  }
+});
+
+test('self-evolution (aegis learn): 项目级沉淀、防爆防自锁、0-Token 双重拦截、promote 全局免疫与重装不丢数据', () => {
+  const fakeHome = makeTmpDir('aegis-learn-home-');
+  const repoA = makeTmpDir('aegis-learn-repo-a-');
+  const repoB = makeTmpDir('aegis-learn-repo-b-');
+  try {
+    initGitRepo(repoA);
+    initGitRepo(repoB);
+    initProject(repoA, { scope: 'backend' });
+
+    // 1. 安全防误伤：过宽正则必须直接拒绝
+    assert.throws(
+      () =>
+        learnRule({
+          cwd: repoA,
+          homeDir: fakeHome,
+          domain: 'general',
+          title: '过宽正则测试',
+          forbidPattern: '.*',
+        }),
+      /安全防误伤/
+    );
+
+    // 2. 在仓库 A 沉淀 --forbid / --pair / --lesson，并验证幂等去重
+    const learnedForbid = learnRule({
+      cwd: repoA,
+      homeDir: fakeHome,
+      target: 'project',
+      domain: 'backend',
+      title: '禁用无时区 time.Now',
+      reason: '统一使用 clock.NowUTC()',
+      forbidPattern: 'time\\.Now\\(\\)',
+    });
+    assert.equal(learnedForbid.deduplicated, false);
+
+    const learnedDup = learnRule({
+      cwd: repoA,
+      homeDir: fakeHome,
+      target: 'project',
+      domain: 'backend',
+      title: '禁用无时区 time.Now',
+      reason: '统一使用 clock.NowUTC()',
+      forbidPattern: 'time\\.Now\\(\\)',
+    });
+    assert.equal(learnedDup.deduplicated, true);
+
+    learnRule({
+      cwd: repoA,
+      homeDir: fakeHome,
+      target: 'project',
+      domain: 'collaboration',
+      title: '改 API 必须同步契约文档',
+      reason: '防止文档漂移',
+      pairedSync: 'src/api.ts:docs/api.json',
+    });
+
+    learnRule({
+      cwd: repoA,
+      homeDir: fakeHome,
+      target: 'project',
+      domain: 'frontend',
+      title: '弹窗统一走 ModalShell',
+      lesson: '新建业务弹窗统一复用 ModalShell，禁止私写全屏 div。',
+    });
+
+    const listA = listLearnedRules({ cwd: repoA, homeDir: fakeHome, scope: 'project' });
+    assert.equal(listA.projectRules.length, 3);
+    assert.match(fs.readFileSync(path.join(repoA, '.aegis/LESSONS.md'), 'utf8'), /ModalShell/);
+    assert.match(fs.readFileSync(path.join(repoA, 'AGENTS.md'), 'utf8'), /\.aegis\/LESSONS\.md/);
+
+    // 3. 修改/暂存 .guardrails.json 与 .aegis/learned-rules.json 本身绝不自锁误报
+    execFileSync('git', ['add', '.guardrails.json', '.aegis/learned-rules.json', '.aegis/LESSONS.md', 'AGENTS.md'], {
+      cwd: repoA,
+      stdio: 'pipe',
+    });
+    const configCheck = runGuardrailsCheck(repoA, {
+      staged: true,
+      runExternalCli: false,
+      homeDir: fakeHome,
+    });
+    assert.equal(configCheck.ok, true, `Config self-lock errors: ${configCheck.errors.join('; ')}`);
+
+    // 4. PreToolUse + aegis check 双重 0-Token 物理拦截（仓库 A）
+    const hookBlockA = evaluatePreToolHook(
+      {
+        toolCall: {
+          name: 'write_file',
+          args: { Path: path.join(repoA, 'server/clock.go'), Content: 'now := time.Now()' },
+        },
+      },
+      { cwd: repoA, homeDir: fakeHome }
+    );
+    assert.equal(hookBlockA.decision, 'deny');
+    assert.match(hookBlockA.reason, /clock\.NowUTC/);
+
+    fs.mkdirSync(path.join(repoA, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repoA, 'src/worker.go'), 'package src\nvar t = time.Now()\n', 'utf8');
+    fs.writeFileSync(path.join(repoA, 'src/api.ts'), 'export const v = 1;\n', 'utf8');
+    execFileSync('git', ['add', 'src/worker.go', 'src/api.ts'], { cwd: repoA, stdio: 'pipe' });
+
+    const diffBlockA = runGuardrailsCheck(repoA, {
+      staged: true,
+      runExternalCli: false,
+      homeDir: fakeHome,
+    });
+    assert.equal(diffBlockA.ok, false);
+    assert.ok(diffBlockA.errors.some((e) => e.includes('自进化沉淀拦截') && e.includes('time.Now')));
+    assert.ok(diffBlockA.errors.some((e) => e.includes('契约未同步') && e.includes('docs/api.json')));
+
+    // 5. 一键升格 promote 到全局层，新未初始化仓库 B 立即跨项目免疫！
+    const promoted = promoteLearnedRule({
+      cwd: repoA,
+      homeDir: fakeHome,
+      id: learnedForbid.rule.id,
+    });
+    assert.equal(promoted.target, 'global');
+
+    const hookBlockB = evaluatePreToolHook(
+      {
+        toolCall: {
+          name: 'edit_file',
+          args: { Path: path.join(repoB, 'main.go'), Replacement: 'now := time.Now()' },
+        },
+      },
+      { cwd: repoB, homeDir: fakeHome }
+    );
+    assert.equal(hookBlockB.decision, 'deny');
+    assert.match(hookBlockB.reason, /自进化经验拦截/);
+
+    fs.writeFileSync(path.join(repoB, 'main.go'), 'package main\nvar x = time.Now()\n', 'utf8');
+    execFileSync('git', ['add', 'main.go'], { cwd: repoB, stdio: 'pipe' });
+    const diffBlockB = runGuardrailsCheck(repoB, {
+      staged: true,
+      runExternalCli: false,
+      homeDir: fakeHome,
+    });
+    assert.equal(diffBlockB.ok, false);
+    assert.ok(diffBlockB.errors.some((e) => e.includes('自进化沉淀拦截')));
+
+    // 6. 重装/卸载绝不丢失 ~/.aegis/custom/ 个人沉淀库
+    learnRule({
+      cwd: repoA,
+      homeDir: fakeHome,
+      target: 'global',
+      domain: 'frontend',
+      title: '全局个人经验保留验证',
+      lesson: '升级卸载绝不清空个人经验。',
+    });
+    installGlobal({ homeDir: fakeHome });
+    assert.equal(
+      fs.existsSync(path.join(fakeHome, '.gemini/config/plugins/aegis/rules/CUSTOM_LESSONS.md')),
+      true
+    );
+    assert.equal(runDoctor({ homeDir: fakeHome }).globalLearnedRulesCount, 2);
+
+    uninstallGlobal({ homeDir: fakeHome });
+    assert.equal(fs.existsSync(path.join(fakeHome, '.aegis/custom/learned-rules.json')), true);
+
+    // 7. 移除全局规则后，仓库 B 恢复放行
+    removeLearnedRule({ cwd: repoB, homeDir: fakeHome, id: promoted.rule.id, target: 'global' });
+    const diffPassB = runGuardrailsCheck(repoB, {
+      staged: true,
+      runExternalCli: false,
+      homeDir: fakeHome,
+    });
+    assert.equal(diffPassB.ok, true, `Expected pass after remove, got: ${diffPassB.errors.join('; ')}`);
+  } finally {
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+    fs.rmSync(repoA, { recursive: true, force: true });
+    fs.rmSync(repoB, { recursive: true, force: true });
+  }
+});
