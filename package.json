@@ -1,0 +1,60 @@
+{
+  "name": "aegis-guard",
+  "version": "1.0.0",
+  "description": "Zero-dependency, kernel-offline AI coding guardrails, multi-protocol PreToolUse hooks, and read-only code review kit for Google Antigravity, Claude Code, and Codex CLI.",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "aegis": "./bin/aegis.mjs"
+  },
+  "files": [
+    "assets/",
+    "bin/",
+    "core/",
+    "templates/",
+    "rules/",
+    "agents/",
+    "skills/",
+    "index.mjs",
+    "plugin.json",
+    "hooks.json",
+    "install.sh",
+    "install.ps1",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "doctor": "node ./bin/aegis.mjs doctor",
+    "prepublishOnly": "npm test"
+  },
+  "keywords": [
+    "ai-coding",
+    "guardrails",
+    "code-review",
+    "pretooluse",
+    "antigravity",
+    "claude-code",
+    "codex",
+    "git-hooks",
+    "offline",
+    "ast-grep"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sinking-ai/aegis.git"
+  },
+  "homepage": "https://github.com/sinking-ai/aegis#readme",
+  "bugs": {
+    "url": "https://github.com/sinking-ai/aegis/issues"
+  }
+}

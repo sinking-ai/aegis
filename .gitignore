@@ -1,0 +1,8 @@
+node_modules/
+.DS_Store
+*.bak
+*.aegis.bak
+coverage/
+.aegis-stamp
+npm-debug.log*
+*.tgz
