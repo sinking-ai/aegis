@@ -38,3 +38,19 @@ export {
   promoteLearnedRule,
   removeLearnedRule,
 } from './core/learn.mjs';
+export {
+  DEFAULT_ARCH_CONFIG,
+  classifyArchLayer,
+  extractImportsAndEnvReads,
+  scanArchitectureContent,
+} from './core/arch-guard.mjs';
+export {
+  checkTaskVerification,
+  getTaskScope,
+  getTaskScopePath,
+  getTaskVerifyPath,
+  isPathAllowedByTaskScope,
+  lockTaskScope,
+  recordTaskVerification,
+  unlockTaskScope,
+} from './core/task-scope.mjs';

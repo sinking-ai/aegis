@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { checkTaskVerification, getTaskScope } from './task-scope.mjs';
 
 function gitExec(cwd, args) {
   return execFileSync('git', args, {
@@ -58,10 +59,19 @@ export function getStampPath(cwd) {
 }
 
 export function writeReviewStamp(cwd, options = {}) {
-  const { staged = true, reviewer = 'code-auditor', notes = 'APPROVED (0 Blocker)' } = options;
+  const {
+    staged = true,
+    reviewer = 'code-auditor',
+    notes = 'APPROVED (0 Blocker)',
+    requireTest = false,
+  } = options;
   const stampPath = getStampPath(cwd);
   if (!stampPath) {
     throw new Error('当前目录不是有效的 Git 仓库，无法写入审查印章。');
+  }
+  const verifyRes = checkTaskVerification(cwd, { staged });
+  if (requireTest && !verifyRes.valid) {
+    throw new Error(verifyRes.reason);
   }
   const diffHash = computeDiffHash(cwd, { staged });
   const stamp = {
@@ -70,6 +80,7 @@ export function writeReviewStamp(cwd, options = {}) {
     notes,
     staged,
     diffHash,
+    verifiedCommand: verifyRes.valid ? verifyRes.proof.command : null,
     stampedAt: new Date().toISOString(),
   };
   fs.writeFileSync(stampPath, JSON.stringify(stamp, null, 2) + '\n', 'utf8');
@@ -138,6 +149,15 @@ export function buildReviewPacket(cwd, options = {}) {
     }
   }
 
+  const activeScope = getTaskScope(cwd);
+  const scopeSummary = activeScope
+    ? `- **当前任务范围锁** (\`${activeScope.name}\`, source=\`${activeScope.source}\`): 仅允许 \`${activeScope.allowedPaths.join('`, `')}\``
+    : '- **当前任务范围锁**: 未激活（使用仓库静态边界）';
+  const verifyCheck = checkTaskVerification(cwd, { staged: useStaged });
+  const verifySummary = verifyCheck.valid
+    ? `- **实测通过凭据**: ✅ 已绑定当前 Diff (\`${verifyCheck.proof.command}\`, ${verifyCheck.proof.verifiedAt})`
+    : `- **实测通过凭据**: ⚠️ 未绑定/已失效 (${verifyCheck.reason})`;
+
   return [
     '# Aegis 独立审查上下文包',
     '',
@@ -153,6 +173,10 @@ export function buildReviewPacket(cwd, options = {}) {
     '',
     '## 3. 存量巨石文件提示 (>1500 行)',
     monolithWarnings.length ? monolithWarnings.join('\n') : '- 无 >1500 行文件变动',
+    '',
+    '## 3.5 任务边界锁与实测凭据状态',
+    scopeSummary,
+    verifySummary,
     '',
     '## 4. 项目适配卡 (`AGENTS.md` 前 80 行)',
     '```markdown',

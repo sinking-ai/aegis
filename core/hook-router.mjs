@@ -5,7 +5,9 @@ import {
   extractCommitMessagesFromGitCommand,
   validateCommitMessage,
 } from './commit-check.mjs';
+import { DEFAULT_ARCH_CONFIG, scanArchitectureContent } from './arch-guard.mjs';
 import { loadGlobalCustomGuardrails } from './learn.mjs';
+import { getTaskScope, isPathAllowedByTaskScope } from './task-scope.mjs';
 
 export const DEFAULT_HOOK_CONFIG = Object.freeze({
   frozenPaths: ['legacy/', 'third_party/', 'test-reports/'],
@@ -105,6 +107,12 @@ export function loadRepoGuardrailsConfig(cwd, options = {}) {
   const homeDir = options.homeDir || process.env.AEGIS_HOME || os.homedir();
   const globalCustom = loadGlobalCustomGuardrails(homeDir);
   const merged = {
+    projectScope: 'auto',
+    backendEnabled: true,
+    architecture: {
+      ...DEFAULT_ARCH_CONFIG,
+      layers: { ...DEFAULT_ARCH_CONFIG.layers },
+    },
     frozenPaths: Array.from(
       new Set([...DEFAULT_HOOK_CONFIG.frozenPaths, ...(globalCustom.frozenPaths || [])])
     ),
@@ -118,6 +126,18 @@ export function loadRepoGuardrailsConfig(cwd, options = {}) {
   if (!fs.existsSync(cfgPath)) return merged;
   try {
     const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    if (typeof raw.projectScope === 'string') merged.projectScope = raw.projectScope;
+    if (raw.backend && raw.backend.enabled === false) merged.backendEnabled = false;
+    if (raw.architecture && typeof raw.architecture === 'object') {
+      merged.architecture = {
+        ...DEFAULT_ARCH_CONFIG,
+        ...raw.architecture,
+        layers: {
+          ...DEFAULT_ARCH_CONFIG.layers,
+          ...(raw.architecture.layers || {}),
+        },
+      };
+    }
     if (Array.isArray(raw.frozenPaths)) {
       merged.frozenPaths = Array.from(
         new Set([...(globalCustom.frozenPaths || []), ...raw.frozenPaths])
@@ -357,6 +377,16 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
         }
       }
 
+      if (process.env.AEGIS_SUBAGENT_LOCK === '1') {
+        if (/\baegis(?:\.mjs)?\s+task\s+(?:unlock|clear|lock|start)\b|\.aegis-task-scope\.json/.test(cmd)) {
+          return {
+            decision: 'deny',
+            host,
+            reason: '[aegis 子代理范围锁] 受限子代理严禁自行解锁或篡改任务范围 (aegis task)。',
+          };
+        }
+      }
+
       for (const rule of ANTI_CHEAT_COMMANDS) {
         if (rule.regex.test(cmd)) {
           return {
@@ -429,6 +459,16 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
         }
       }
 
+      const taskScope = getTaskScope(editCwd);
+      const scopeVerdict = isPathAllowedByTaskScope(relPath, taskScope);
+      if (!scopeVerdict.allowed) {
+        return {
+          decision: 'deny',
+          host,
+          reason: `[aegis 任务范围锁] ${scopeVerdict.reason}: ${relPath}。若需扩围请停手触发止损重规划（Re-plan Stop-Loss）。`,
+        };
+      }
+
       if (edit.newContent) {
         for (const sec of SECRET_PATTERNS) {
           if (sec.regex.test(edit.newContent)) {
@@ -436,6 +476,19 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
               decision: 'deny',
               host,
               reason: `[aegis 密钥防泄漏] 检测到写入内容包含疑似明文 ${sec.name}，已硬拦截: ${relPath}`,
+            };
+          }
+        }
+
+        if (cfg.projectScope !== 'frontend' && cfg.backendEnabled && cfg.architecture?.enabled !== false) {
+          const archErrors = scanArchitectureContent(relPath, edit.newContent, cfg.architecture, {
+            isSnippet: true,
+          });
+          if (archErrors.length > 0) {
+            return {
+              decision: 'deny',
+              host,
+              reason: archErrors[0],
             };
           }
         }

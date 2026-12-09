@@ -336,6 +336,7 @@ export function initProject(cwd, options = {}) {
     );
   } else if (stack.scope === 'frontend') {
     delete guardCfg.sql;
+    delete guardCfg.architecture;
     guardCfg.backend = { enabled: false };
   }
   writeIfAllowed(

@@ -13,6 +13,13 @@ import {
   removeLearnedRule,
 } from '../core/learn.mjs';
 import { buildReviewPacket, verifyReviewStamp, writeReviewStamp } from '../core/review-pack.mjs';
+import {
+  checkTaskVerification,
+  getTaskScope,
+  lockTaskScope,
+  recordTaskVerification,
+  unlockTaskScope,
+} from '../core/task-scope.mjs';
 import { loadGuardrailsConfig, runGuardrailsCheck } from '../core/verify-guardrails.mjs';
 
 function parseArgs(argv) {
@@ -24,7 +31,11 @@ function parseArgs(argv) {
       const key = arg.slice(2);
       const next = argv[i + 1];
       if (next && !next.startsWith('--')) {
-        flags[key] = next;
+        if ((key === 'allow' || key === 'forbid') && flags[key] !== undefined) {
+          flags[key] = Array.isArray(flags[key]) ? [...flags[key], next] : [flags[key], next];
+        } else {
+          flags[key] = next;
+        }
         i++;
       } else {
         flags[key] = true;
@@ -40,13 +51,17 @@ function printHelp() {
   console.log(`aegis (aegis) — 零依赖本地离线工程护栏与跨 Agent 审查套件
 
 用法:
-  aegis check [--staged | --all] [--strict-warnings] [--strict-stamp] [--no-external] [--cwd <dir>] [--home <dir>]
+  aegis check [--staged | --all] [--strict-warnings] [--strict-stamp] [--require-test] [--no-external] [--cwd <dir>] [--home <dir>]
   aegis check-commit [--file <msg-file> | --message <text>] [--cwd <dir>]
+  aegis task lock --allow <p1,p2,...> [--forbid <p1,p2,...>] [--name <title>] [--type <feat|fix|refactor>] [--cwd <dir>]
+  aegis task status [--json] [--cwd <dir>]
+  aegis task unlock [--cwd <dir>]
+  aegis task verify [--staged] [--cmd <command>] [-- <command...>] [--cwd <dir>]
   aegis learn [add] --title <title> [--reason <text>] [--lesson <text>] [--forbid <regex>] [--pair <A:B>] [--freeze <path>] [--domain <general|backend|frontend|collaboration|workflow>] [--global | --project] [--cwd <dir>] [--home <dir>]
   aegis learn list [--project | --global | --all] [--json] [--cwd <dir>] [--home <dir>]
   aegis learn promote <id> [--cwd <dir>] [--home <dir>]
   aegis learn remove <id> [--global | --project] [--cwd <dir>] [--home <dir>]
-  aegis review [--packet | --stamp | --verify-stamp] [--staged] [--reviewer <name>] [--cwd <dir>]
+  aegis review [--packet | --stamp | --verify-stamp] [--staged] [--require-test] [--reviewer <name>] [--cwd <dir>]
   aegis init [--scope <auto|backend|frontend|fullstack>] [--force] [--dry-run] [--cwd <dir>]
   aegis doctor [--home <dir>] [--json]
   aegis install-global [--dry-run] [--home <dir>]
@@ -56,7 +71,11 @@ function printHelp() {
 }
 
 async function main() {
-  const { flags, positionals } = parseArgs(process.argv.slice(2));
+  const rawArgv = process.argv.slice(2);
+  const dashDashIdx = rawArgv.indexOf('--');
+  const mainArgv = dashDashIdx >= 0 ? rawArgv.slice(0, dashDashIdx) : rawArgv;
+  const passthroughCmd = dashDashIdx >= 0 ? rawArgv.slice(dashDashIdx + 1).join(' ').trim() : '';
+  const { flags, positionals } = parseArgs(mainArgv);
   const cmd = positionals[0] || 'help';
   const cwd = flags.cwd ? path.resolve(String(flags.cwd)) : process.cwd();
 
@@ -88,6 +107,7 @@ async function main() {
       staged,
       strictWarnings: Boolean(flags['strict-warnings']),
       strictStamp: Boolean(flags['strict-stamp']),
+      requireTest: Boolean(flags['require-test']),
       runExternalCli: !flags['no-external'],
       homeDir,
     });
@@ -125,6 +145,77 @@ async function main() {
     } else {
       console.log(`[PASS] 提交报文规范校验通过 (${res.parsed?.type || 'ok'})`);
     }
+    return;
+  }
+
+  if (cmd === 'task') {
+    const sub = positionals[1] || 'status';
+    if (sub === 'lock' || sub === 'start') {
+      const { scopePath, scope } = lockTaskScope(cwd, {
+        name: typeof flags.name === 'string' ? flags.name : positionals[2] || 'active-task',
+        type: typeof flags.type === 'string' ? flags.type : 'task',
+        allow: flags.allow,
+        forbid: flags.forbid,
+      });
+      console.log(
+        `[LOCKED] 已激活任务写范围锁「${scope.name}」(${scopePath}): 允许 [${scope.allowedPaths.join(', ')}]`
+      );
+      return;
+    }
+
+    if (sub === 'unlock' || sub === 'clear') {
+      const res = unlockTaskScope(cwd);
+      console.log(
+        res.removed
+          ? `[UNLOCKED] 已解除任务写范围锁 (${res.scopePath})`
+          : `[OK] 当前无激活的任务写范围锁`
+      );
+      return;
+    }
+
+    if (sub === 'status') {
+      const scope = getTaskScope(cwd);
+      const verify = checkTaskVerification(cwd, { staged: !flags.all });
+      if (flags.json) {
+        console.log(JSON.stringify({ scope, verify }, null, 2));
+        return;
+      }
+      if (scope) {
+        console.log(
+          `[TASK LOCKED] ${scope.name} (source=${scope.source}): allow=[${scope.allowedPaths.join(', ')}]` +
+            (scope.forbiddenPaths?.length ? ` forbid=[${scope.forbiddenPaths.join(', ')}]` : '')
+        );
+      } else {
+        console.log('[TASK UNLOCKED] 当前未启用动态任务范围锁');
+      }
+      console.log(
+        verify.valid
+          ? `[VERIFY OK] ${verify.proof.command} (${verify.proof.verifiedAt})`
+          : `[VERIFY MISSING] ${verify.reason}`
+      );
+      return;
+    }
+
+    if (sub === 'verify') {
+      const cmdStr =
+        passthroughCmd ||
+        (typeof flags.cmd === 'string' ? flags.cmd : positionals.slice(2).join(' '));
+      const res = recordTaskVerification(cwd, { command: cmdStr });
+      if (res.stdout) process.stdout.write(res.stdout);
+      if (res.stderr) process.stderr.write(res.stderr);
+      if (!res.ok) {
+        console.error(`[FAIL] 验证命令执行失败 (exit=${res.exitCode})，未签发实测凭据`);
+        process.exitCode = res.exitCode || 1;
+        return;
+      }
+      console.log(
+        `[VERIFIED] 已将实测通过凭据绑定到当前代码 Diff: ${res.proofPath} (staged=${res.proof.stagedHash.slice(0, 12)})`
+      );
+      return;
+    }
+
+    console.error(`未知 task 子命令: ${sub}`);
+    process.exitCode = 2;
     return;
   }
 
@@ -196,6 +287,7 @@ async function main() {
       const { stampPath, stamp } = writeReviewStamp(cwd, {
         staged: !flags.all,
         reviewer: typeof flags.reviewer === 'string' ? flags.reviewer : 'code-auditor',
+        requireTest: Boolean(flags['require-test']),
       });
       console.log(`[STAMPED] 已签发独立审查印章: ${stampPath} (hash=${stamp.diffHash.slice(0, 12)})`);
       return;

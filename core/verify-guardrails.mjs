@@ -2,9 +2,11 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DEFAULT_ARCH_CONFIG, scanArchitectureContent } from './arch-guard.mjs';
 import { loadGlobalCustomGuardrails } from './learn.mjs';
 import { runOfflineSync, whichSync } from './offline-runner.mjs';
 import { hasHeadCommit, verifyReviewStamp } from './review-pack.mjs';
+import { checkTaskVerification, getTaskScope, isPathAllowedByTaskScope } from './task-scope.mjs';
 
 export const DEFAULT_CONFIG = Object.freeze({
   projectScope: 'auto',
@@ -15,6 +17,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   monolithMaxNetGrowth: 30,
   strictDependencyGate: false,
   requireReviewStamp: false,
+  requireVerifiedTest: false,
+  architecture: DEFAULT_ARCH_CONFIG,
   backend: {
     enabled: true,
     forbidExplicitRowLocks: true,
@@ -87,6 +91,14 @@ export function loadGuardrailsConfig(cwd, options = {}) {
     frozenPaths: mergedFrozen,
     pairedSync: pairedList,
     learnedForbidPatterns: Array.from(learnedMap.values()),
+    architecture: {
+      ...DEFAULT_ARCH_CONFIG,
+      ...(userCfg.architecture || {}),
+      layers: {
+        ...DEFAULT_ARCH_CONFIG.layers,
+        ...(userCfg.architecture?.layers || {}),
+      },
+    },
     backend: {
       ...DEFAULT_CONFIG.backend,
       ...(userCfg.backend || {}),
@@ -218,6 +230,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
     staged = true,
     strictWarnings = false,
     strictStamp = false,
+    requireTest = false,
     runExternalCli = true,
   } = options;
 
@@ -268,6 +281,52 @@ export function runGuardrailsCheck(cwd, options = {}) {
           errors.push(`[反拷贝红线] 禁止新增复制粘贴型文件 "${item.file}" (命中 "${copyPat}")`);
         }
       }
+    }
+  }
+
+  // 1b. 动态任务允许路径边界检查 (aegis task lock / AEGIS_ALLOWED_PATHS)
+  const activeTaskScope = getTaskScope(cwd);
+  if (activeTaskScope) {
+    for (const file of changedFiles) {
+      const verdict = isPathAllowedByTaskScope(file, activeTaskScope);
+      if (!verdict.allowed) {
+        errors.push(`[任务范围越界] ${file}: ${verdict.reason}`);
+      }
+    }
+  }
+
+  // 1c. 整洁架构向内依赖与跨模块隔离门禁
+  if (enableBackend && config.architecture?.enabled !== false) {
+    const statusMap = new Map(statusList.map((s) => [s.file, s.status]));
+    for (const file of changedFiles) {
+      const fileStatus = statusMap.get(file) || '';
+      if (fileStatus.startsWith('D')) continue;
+      let fileContent = null;
+      if (useStaged) {
+        try {
+          fileContent = gitStdout(cwd, ['show', `:${file}`]);
+        } catch {
+          const absFallback = path.join(cwd, file);
+          if (fs.existsSync(absFallback) && fs.statSync(absFallback).isFile()) {
+            fileContent = fs.readFileSync(absFallback, 'utf8');
+          }
+        }
+      } else {
+        const abs = path.join(cwd, file);
+        if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+          fileContent = fs.readFileSync(abs, 'utf8');
+        }
+      }
+      if (fileContent === null) continue;
+      const diffInfo = parsedDiff.get(file);
+      const filterAddedLines =
+        fileStatus.startsWith('A') || !diffInfo
+          ? null
+          : new Set(diffInfo.addedLines.map((l) => l.trim()).filter(Boolean));
+      const archErrors = scanArchitectureContent(file, fileContent, config.architecture, {
+        filterAddedLines,
+      });
+      errors.push(...archErrors);
     }
   }
 
@@ -480,6 +539,16 @@ export function runGuardrailsCheck(cwd, options = {}) {
       errors.push(`[未通过独立审查印章校验] ${stampCheck.reason}`);
     } else {
       infos.push(`审查印章有效 (reviewer=${stampCheck.stamp.reviewer}, hash=${stampCheck.stamp.diffHash.slice(0, 12)})`);
+    }
+  }
+
+  // 5b. 实测通过凭据检查 (.git/.aegis-verify.json)
+  if (requireTest || config.requireVerifiedTest) {
+    const testCheck = checkTaskVerification(cwd, { staged: useStaged });
+    if (!testCheck.valid) {
+      errors.push(`[未通过真实验收凭据校验] ${testCheck.reason}`);
+    } else {
+      infos.push(`实测凭据有效 (cmd="${testCheck.proof.command}")`);
     }
   }
 
