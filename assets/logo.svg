@@ -1,10 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
   <defs>
-    <linearGradient id="aegisGrad" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0EA5E9" />
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1120" />
+      <stop offset="100%" stop-color="#111827" />
+    </linearGradient>
+    <linearGradient id="shieldStroke" x1="22" y1="16" x2="106" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="55%" stop-color="#0EA5E9" />
       <stop offset="100%" stop-color="#10B981" />
     </linearGradient>
+    <linearGradient id="shieldFill" x1="64" y1="20" x2="64" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A" />
+      <stop offset="100%" stop-color="#09131F" />
+    </linearGradient>
   </defs>
-  <path d="M32 6L10 15V30.5C10 44.3 19.4 55.9 32 59C44.6 55.9 54 44.3 54 30.5V15L32 6Z" fill="#0F172A" stroke="url(#aegisGrad)" stroke-width="3.5" stroke-linejoin="round" />
-  <path d="M23 32.5L29 38.5L42 25.5" stroke="#10B981" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+  <rect width="128" height="128" rx="28" fill="url(#bgGrad)" />
+  <rect x="2" y="2" width="124" height="124" rx="26" stroke="#1E293B" stroke-width="2" />
+  <path d="M64 18L24 33.5V62.5C24 87.2 40.8 106.8 64 112C87.2 106.8 104 87.2 104 62.5V33.5L64 18Z" fill="url(#shieldFill)" stroke="url(#shieldStroke)" stroke-width="4.5" stroke-linejoin="round" />
+  <path d="M64 28.5L34 40.5V62.2C34 80.5 46.8 95.3 64 99.8C81.2 95.3 94 80.5 94 62.2V40.5L64 28.5Z" fill="#0F1D2E" stroke="#1E3A5F" stroke-width="1.5" stroke-linejoin="round" />
+  <path d="M44 57L36.5 64.5L44 72" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M84 57L91.5 64.5L84 72" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M51 64.5L60.2 73.8L78 55.2" stroke="#10B981" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
 </svg>

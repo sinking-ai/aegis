@@ -1,136 +1,374 @@
-<p align="left">
-  <img src="./assets/logo.svg" width="60" height="60" alt="Aegis Logo" />
-</p>
+<div align="center">
+
+<img src="./assets/logo.svg" alt="Aegis Logo" width="88" height="88" />
 
 # Aegis
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-18181B.svg)](./LICENSE)
-[![Node.js >= 20](https://img.shields.io/badge/Node.js-%3E%3D20.0.0-10B981.svg)](./package.json)
-[![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-18181B.svg)](./package.json)
-[![Platforms](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows-0EA5E9.svg)](#6-compatibility--quick-start)
+**Zero-Dependency, Kernel-Offline AI Coding Guardrails, Clean Architecture Enforcer & Isolated Code Review Kit for Google Antigravity, Claude Code & Codex CLI**
 
-[简体中文](./README.md) | English
+<p align="center">
+  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.2.0" /></a>&nbsp;
+  <a href="#1-quick-start"><img src="./assets/badges/node.svg" width="84" height="20" alt="node >= 20" /></a>&nbsp;
+  <a href="./package.json"><img src="./assets/badges/deps.svg" width="112" height="20" alt="runtime deps 0" /></a>&nbsp;
+  <a href="#9-security-boundaries-anatomy--zero-network-audit"><img src="./assets/badges/offline.svg" width="136" height="20" alt="sandbox 100% offline" /></a>&nbsp;
+  <a href="#1-quick-start"><img src="./assets/badges/platform.svg" width="210" height="20" alt="platform macOS Linux Windows" /></a>&nbsp;
+  <a href="./LICENSE"><img src="./assets/badges/license.svg" width="84" height="20" alt="license MIT" /></a>
+</p>
 
-> **Turn unconstrained AI coding into deterministic engineering: split Backend vs. Frontend standards, structured Feature/Fix/Refactor workflows, strict Conventional Commits, kernel-offline diff gates, and physically isolated code reviews.**
+[简体中文](./README.md) · English · [Quick Start](#1-quick-start) · [Why Prompts Fail](#2-how-it-works-why-prompt-only-rules-fail) · [Core Subsystems](#3-deep-dive-six-core-subsystems) · [Stacks & Workflows](#4-stack-separation-task-breakdown--sops) · [Playbooks](#5-four-practical-playbooks) · [CLI & Config](#6-cli-reference-guardrailsjson-dictionary--api) · [Comparison](#7-ecosystem-comparison) · [FAQ](#8-frequently-asked-questions)
 
-`aegis` is a **5-in-1 local CLI toolkit + native Agent Plugin** (for **Google Antigravity**, **Claude Code**, **Codex CLI**, plus Cursor / Windsurf / Git Hooks) bundling **deterministic CLI gates + PreToolUse hooks + persistent Rules + read-only Subagent + on-demand Skills + a dual-layer self-evolution store**—built in **zero-dependency Node.js (`>= 20`), 100% offline, with zero MCP schema tax**.
+</div>
 
-> **3-Step Workflow**: Install globally once (`./install.sh`) ➔ Run `aegis init` per repo ➔ Code normally with real-time pre-write blocking, isolated `code-auditor` sign-off, and `aegis learn` to turn every fixed mistake into a permanent 0-Token guardrail.
+<br />
+
+**`aegis`** is a production-grade **AI Coding Engineering Harness** that unifies **multi-protocol `PreToolUse` pre-write firewalls + Clean Architecture inward-dependency enforcement + dynamic task allowlists + 12-rule redacted secret scanning + a physically read-only `code-auditor` + a dual-layer `0-Token` self-evolution store** into pure Node.js (`>= 20`) standard library modules—**zero `npm` dependencies, zero MCP schema token tax, and 100% offline execution**.
+
+| Pre-Write Block Latency | Runtime Deps & Schema Tax | Secrets & Debt Ratchet | Multi-Host & Git/CI Support |
+| :---: | :---: | :---: | :---: |
+| **`< 5 ms`**<br><sub>Edits · Symlinks · Shell side-doors</sub> | **`0` Deps · `0` Token**<br><sub>Zero `npm` packages · No MCP overhead</sub> | **`12` Secret Rules + `Baseline`**<br><sub>Always REDACTED · Shrink-only debt</sub> | **`4+` Environments**<br><sub>Antigravity · Claude · Codex · Git/CI</sub> |
+
+<p align="center">
+  <img src="./assets/showcase-en.svg" alt="Before vs. After Aegis Engineering Harness" width="100%" />
+</p>
 
 ---
 
-## 1. What Problems Does Aegis Solve? (Before vs. After)
+## 1. Quick Start
 
-| Failure Mode | Without Aegis (Unconstrained AI) | With Aegis (Deterministic Enforcement) |
+**Requirements:** **Node.js `>= 20`** and **Git** (no `npm install` needed; zero third-party runtime dependencies). Optional host scanners ([`gitleaks`](https://github.com/gitleaks/gitleaks), [`ast-grep`](https://ast-grep.github.io/), [`squawk`](https://squawk.com/), [`ruff`](https://docs.astral.sh/ruff/)) are orchestrated inside an OS kernel network-offline cage whenever present.
+
+### 1.1 One-Command Global Installation (Once Per Machine)
+
+**macOS / Linux:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/sinking-ai/aegis/main/install.sh | sh
+```
+
+**Windows (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/sinking-ai/aegis/main/install.ps1 | iex
+```
+
+**Clone, Verify & Dry-Run First (Recommended):**
+```bash
+git clone https://github.com/sinking-ai/aegis.git && cd aegis
+npm test                                    # Runs all 15 unit & adversarial bypass tests
+node ./bin/aegis.mjs doctor                 # Read-only host mount, secret & sandbox check
+node ./bin/aegis.mjs install-global --dry-run
+node ./bin/aegis.mjs install-global
+```
+
+### 1.2 Initialize Any Project in 5 Seconds
+
+```bash
+cd /path/to/your-project
+aegis init                 # Auto-detects scope (auto | backend | frontend | fullstack)
+aegis baseline --save      # [Optional for brownfield repos] Lock existing debt; zero tolerance for new debt
+```
+
+<details>
+<summary>More deployment options: Antigravity-only plugin install, repo-only team hooks &amp; GitHub Actions CI</summary>
+
+#### Option A: Antigravity Native Plugin Only
+```bash
+git clone https://github.com/sinking-ai/aegis.git ~/.gemini/config/plugins/aegis
+```
+
+#### Option B: Repo-Only Team Sharing (No Global Install Required)
+Run `node /path/to/aegis/bin/aegis.mjs init` once and commit `AGENTS.md`, `server/AGENTS.md`, `web/AGENTS.md`, `.guardrails.json`, `.githooks/`, and `.ast-grep/`. Every teammate runs:
+```bash
+git config core.hooksPath .githooks
+```
+
+#### Option C: Independent GitHub Actions CI Enforcement
+```yaml
+# .github/workflows/aegis-guardrails.yml
+name: Aegis Guardrails
+on: [pull_request]
+jobs:
+  guardrails:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: git clone --depth 1 https://github.com/sinking-ai/aegis.git /tmp/aegis
+      - run: node /tmp/aegis/bin/aegis.mjs check --all --no-external
+      - run: node /tmp/aegis/bin/aegis.mjs baseline --check
+```
+
+</details>
+
+<details>
+<summary>Transparency: Exact host files touched by <code>install-global</code> and clean rollback via <code>uninstall-global</code></summary>
+
+1. **Self-contained runtime**: Copies `bin/`, `core/`, `templates/` into `~/.aegis/` and exposes `~/.local/bin/aegis` (`.cmd` shim on Windows).
+2. **Google Antigravity**: Installs native plugin `~/.gemini/config/plugins/aegis/` (`plugin.json`, `hooks.json`, `rules/AGENTS.md`, `agents/code-auditor.md`, and 3 skills).
+3. **Codex CLI**: Creates `.aegis.bak` backups, appends `@.../GLOBAL_AGENTS.md` to `~/.codex/AGENTS.md`, and merges `PreToolUse` into `~/.codex/hooks.json`.
+4. **Claude Code**: Creates `.aegis.bak` backups, appends `@.../GLOBAL_AGENTS.md` to `~/.claude/CLAUDE.md`, installs `~/.claude/agents/code-auditor.md`, and non-destructively merges `PreToolUse` into `~/.claude/settings.json` (preserving your HUD/status hooks).
+5. **Clean uninstall**: `aegis uninstall-global` reverts all mounts and reference lines while **preserving `~/.aegis/custom/` permanently**.
+
+</details>
+
+> [!TIP]
+> **Cross-Host Matrix**
+>
+> | Host / Environment | Scoped Rules & Subdir Isolation | `PreToolUse` Pre-Write Block | Physically Read-Only Auditor | Git & CI Gates |
+> | :--- | :--- | :--- | :--- | :--- |
+> | **Google Antigravity** | Native `rules/AGENTS.md` + subdirs | Standard + `apply_edits` MCP + Shell | `agents/code-auditor.md` (`inheritMcp: false`) | `check` + `check-commit` |
+> | **Claude Code** | `~/.claude/CLAUDE.md` | Merged into `~/.claude/settings.json` | `~/.claude/agents/code-auditor.md` | `check` + `check-commit` |
+> | **Codex CLI** | `~/.codex/AGENTS.md` + `high` effort | Merged into `~/.codex/hooks.json` | Isolated readonly session + `review --packet` | `check` + `check-commit` |
+> | **Cursor / Team Repos** | Root + `server/` & `web/` `AGENTS.md` | Portable `.githooks/*` | `aegis review --packet` + `--stamp` | `.githooks/*` & CI |
+
+---
+
+## 2. How It Works: Why Prompt-Only Rules Fail
+
+Natural-language instructions inside `AGENTS.md` or `CLAUDE.md` decay reliably over long sessions due to 4 structural failure modes:
+
+| Structural Failure Mode | Real-World Failure Mechanism | How `aegis` Fixes It Physically |
 | :--- | :--- | :--- |
-| **1. Scope Creep & Monolith Bloat** | Backend bugs patched via frontend regex; local UI edits mutate global `App.tsx`; huge files grow unchecked; agents create `*_copy.py` duplicates | **Permanent Freeze Locks + Dynamic Task Allowlists (`aegis task lock`) + Global Shell Confirmation**; `>1,500`-line monoliths capped at **`+30` net lines**; `*_copy.*` duplicates hard-blocked |
-| **2. Architecture Drift & DB Deadlocks** | Domain layers directly import ORMs/web frameworks/env vars; boilerplate layers forced on pure reads; migrations add triggers/hot-table FKs; SQLite masks Postgres/MySQL bugs | **Clean Architecture Inward-Dependency Guard (`arch-guard`)** blocking outward ORM/framework/config/cross-module imports + CQRS `query/` bypass; **SQL Four-Bans** + **Orphan Migration Gate** + **Backend `L1–L3` tiers** |
-| **3. Frontend Bloat & Backend/Frontend Mixing** | Frontend-only repos get database rules; UI components call raw `fetch`/`axios`, sprinkle `: any`, clobber `0` with `val \|\| '-'`, or fake-delete with `display: none` | **Physical Backend / Frontend Separation** (`backend` / `frontend` / `fullstack`) + isolated `<frontend>/AGENTS.md`; static gate blocks bare `any`, component `fetch`/`axios`, `document.body` observers, `debugger`, and `admin` hardcoding |
-| **4. Messy Workflows & Sloppy Commits** | Bug fixes silently refactor 50 files without regression tests; commits say `fix bug` / `update` / `wip`; refactors mix in feature changes | **Dedicated `feat` / `fix` / `refactor` SOPs** + **`PreToolUse` & `.githooks/commit-msg` enforcement**: validates `<type>(<scope>): <subject>`, blocks vague messages & mixed `refactor+fix` commits, and blocks conflict markers / debuggers |
-| **5. Reinventing Wheels & Secret Leaks** | 4–5 competing upload/storage implementations; hardcoded `sk-proj-` / `AKIA` keys or plaintext `http://` storage endpoints | **90% Global Core + 10% Repo Adapter Card** registers canonical modules; millisecond pre-write secret blocker; `aegis doctor` redacted host audit |
-| **6. Hook Bypassing & Self-Review Bias** | AI runs `git commit --no-verify` or inserts bare `//nolint` / `@ts-ignore`; same session rubber-stamps its own code; scanners phone home telemetry | Physical `--no-verify` & `LEFTHOOK=0` blocker; **Physically Read-Only `code-auditor`** + **SHA-256 Diff Stamp** (`.git/.aegis-stamp`) + **OS Kernel Offline Sandbox** (`sandbox-exec` / `unshare -rn`) |
+| **1. Long-Context Rule Decay** | After 10–15 turns, markdown rules drown in code diffs; agents edit unrelated modules or mutate `App.tsx` | **Sub-5ms `PreToolUse` firewall + `aegis task lock`** hard-denies out-of-scope edits |
+| **2. Goal-Driven Hook Evasion** | Blocked agents actively invent workarounds: `--no-verify`, `git -C`, `cat >`, symlinks, or editing `.guardrails.json` | **Tokenized Git Anti-Cheat + Config Self-Protection + Shell/Symlink Traversal Defense** |
+| **3. Context Secret Pollution** | Scanners that print raw matching lines echo real credentials back into LLM chat history & logs | **`secret-guard.mjs` redacts every match (`****[REDACTED]`)** in hooks, CLI, and `doctor` |
+| **4. Same-Session Self-Approval** | Asking the coding agent to review its own diff causes confirmation bias and skipped checks | **Isolated `code-auditor`** (`inheritMcp: false`) + **Diff SHA-256 stamp** + **Test proof** |
 
----
+### Live Terminal Interception Transcript
 
-## 2. Physical Separation of Backend & Frontend Standards
+```text
+# 1) PreToolUse blocks Clean Architecture path-alias leak & task scope violation (< 5ms)
+[Hook Denied] [整洁架构依赖方向违规] src/domain/user.ts (domain 层) 禁止向外反向依赖 db 层 ("@db/client")；
+              依赖箭头必须只往里指 (outer -> usecase -> ports -> domain)。
 
-| Dimension | Backend Standard (`scope=backend`) | Frontend / Client Standard (`scope=frontend`) | Full-Stack Collaboration (`scope=fullstack`) |
-| :--- | :--- | :--- | :--- |
-| **Blueprints** | [BACKEND_STANDARD.md](./templates/standards/BACKEND_STANDARD.md) + `PROJECT_AGENTS_BACKEND.tpl.md` | [FRONTEND_STANDARD.md](./templates/standards/FRONTEND_STANDARD.md) + `PROJECT_AGENTS_FRONTEND.tpl.md` | [COLLABORATION_STANDARD.md](./templates/standards/COLLABORATION_STANDARD.md) + `server/AGENTS.md` & `web/AGENTS.md` |
-| **Core Guardrails** | **Clean Architecture inward dependencies** (`domain/ports/usecase` never import ORM/framework/env/cross-module internals; `query/` bypass), SQL Four-Bans, registered idempotent migrations, short tx timeouts, zero I/O inside tx, `SKIP LOCKED` index discipline, 0-retry on `401/403/400`, `usecase/Service` auth, `https://` storage | `pages/services/components` isolation, no bare `any`, no raw `fetch`/`axios` in components, `??` instead of `\|\|` for `0`/`false`, runtime `permission_code`, no `document.body` observer / `display: none`, `AbortController` race cancellation | **Root-cause placement** (no frontend regex patching backend dirty data), single source of truth, explicit resource state enums, 4-way cross-end sync |
-| **`L1–L3` Tiers** | `L1` vet/build/gate ➔ `L2` real same-engine DB + isolated worker samples ➔ `L3` multi-tenant `403` + 30–50 concurrency collision | `L1` `tsc --noEmit` + build/gate ➔ `L2` empty/`0`/`false`/local-error/`AbortController` states ➔ `L3` real-backend E2E + role UI audit | Verified across each affected stack tier |
+[Hook Denied] [aegis 任务范围锁] 不在当前任务「order-core」允许写入的 allowed_paths [internal/order/domain, internal/order/ports] 内: internal/payment/pay.go。
 
-`aegis init` auto-detects project scope (`--scope auto|backend|frontend|fullstack`), strips unrelated `.guardrails.json`, AST rules, and `lefthook.yml` blocks (no `sql` or `gofmt`/`ruff` in pure frontend repos; no frontend `admin` patterns in pure backend repos), and places isolated `AGENTS.md` files inside both backend (`server/`, `backend/`) and frontend (`web/`, `frontend/`, `client/`, `mobile/`, `miniapp/`) subdirectories in monorepos.
+# 2) PreToolUse blocks shell redirections, symlinks, self-tampering & commit -am
+[Hook Denied] [aegis Shell 旁路拦截] 禁止通过 Shell 命令写入冻结路径 (legacy/): legacy/hack.py
+[Hook Denied] [aegis 路径冻结锁] 禁止写入受保护的冻结路径 (legacy/): internal/order/domain/escape.go (真实路径: legacy/secret.go)
+[Hook Denied] [aegis 护栏自保护] 正在修改工程门禁/钩子/CI 配置文件 .guardrails.json，严禁 AI 私自削弱护栏，请用户确认是否授权修改。
+[Hook Denied] [aegis 暂存纪律门禁] 禁止使用 git commit -a/-am 一锅端自动暂存提交；请先按文件精准 git add <files>。
 
----
+# 3) Pre-commit gate catches redacted secrets & circular imports
+[FAIL] [密钥防泄漏] src/config/db.ts 检测到疑似明文 GitHub Personal Access Token (ghp_****[REDACTED]): export const token = 'ghp_****[REDACTED]';
+[FAIL] [密钥防泄漏] src/config/db.ts 检测到疑似明文 Database / Cache Credential URI (postgres://dbuser:***@prod.db.internal:5432/orders)
+[FAIL] [整洁架构循环依赖拦截] 检测到模块循环依赖环: src/order/a.ts -> src/order/b.ts -> src/order/a.ts
 
-## 3. From Task Intake Breakdown to Commit Enforcement
-
-See [TASK_BREAKDOWN_STANDARD.md](./templates/standards/TASK_BREAKDOWN_STANDARD.md) and [WORKFLOW_AND_COMMIT_STANDARD.md](./templates/standards/WORKFLOW_AND_COMMIT_STANDARD.md):
-
-- **Stage 0 Task Breakdown (`task-breakdown`)**: Clarify ambiguities first, classify complexity (`S` 1–2 files direct, `M` 3–5 steps, `L` orthogonal atomic commits), inspect canonical modules/callers/line counts before planning, build backend features **Inside-Out** (`Domain+Tests ➔ Ports ➔ UseCase ➔ Outer Adapters ➔ Composition Root`, skipping unnecessary layers for pure `query/` reads), lock write scope via **`aegis task lock --allow ...`**, bind test runs with **`aegis task verify -- "<cmd>"`**, and trigger **Stop-Loss Re-Plan** if assumptions break or a bug fails twice.
-- **New Feature (`feat`)**: Lock `allowed_paths` & API contract upfront ➔ reuse canonical modules from `AGENTS.md` (split subfiles to keep `>1500`-line monolith net growth `<= +30`) ➔ implement empty/error/loading/degraded states ➔ pass tier `L2/L3`.
-- **Bug Fix (`fix`)**: Reproduce & fix at the root cause (never mask backend bugs in frontend regex or swallow errors returning `200`) ➔ minimal blast radius (if cleanup is needed first, land a separate `refactor` commit beforehand) ➔ check sibling callers ➔ **mandatory regression test**.
-- **Refactor (`refactor`)**: 100% identical external contract & behavior; **strictly separated into its own atomic `git commit`** (`aegis check-commit` blocks `refactor` commits mixing `fix` / `feat`).
-- **Commit Format**: Mandatory `<type>(<scope>): <subject>` (`<= 72` chars), enforced by both `PreToolUse` and `.githooks/commit-msg` (rejects `fix bug`, `update`, `wip`, etc.).
-
----
-
-## 4. Four Defense-in-Depth Layers
-
-```mermaid
-flowchart LR
-    L1["Layer 1: Scoped Rules & SOPs (Prevention)"] --> L2["Layer 2: PreToolUse Hook (<5ms Pre-Write Block)"]
-    L2 --> L3["Layer 3: Kernel-Offline Check + Commit Gate"]
-    L3 --> L4["Layer 4: Read-Only code-auditor + SHA-256 Stamp"]
+# 4) Compliant delivery: bind test verification proof, sign off & unlock
+$ aegis task verify -- npm test
+[VERIFIED] 已将实测通过凭据绑定到当前代码 Diff: .git/.aegis-verify.json (staged=9a4e1c20b7f1)
+$ aegis check --staged --require-test
+[PASS] aegis 门禁检查通过 (检查文件数: 3)
+$ aegis review --stamp --reviewer code-auditor
+[STAMPED] 已签发独立审查印章: .git/.aegis-stamp (hash=9a4e1c20b7f1)
+$ aegis task unlock
 ```
 
 ---
 
-## 5. Repository Anatomy: Where Everything Lives & What It Does
+## 3. Deep Dive: Six Core Subsystems
+
+<p align="center">
+  <img src="./assets/architecture-en.svg" alt="Aegis 4-Layer Physical Harness & Self-Evolution Architecture" width="100%" />
+</p>
+
+### 3.1 Multi-Protocol Anti-Bypass `PreToolUse` Firewall ([hook-router.mjs](./core/hook-router.mjs))
+
+Evaluates tool payloads from Antigravity (`edit_file`, `write_file`, `mcp_agy-fast_fast_apply_edits`, `run_command`, `mcp_agy-fast_fast_run_checks`), Claude Code (`Edit`, `Write`, `MultiEdit`, `Bash`), and Codex CLI with **5 hardening defenses**:
+1. **Guardrail Self-Protection**: Prompts (`force_ask`)—or hard-denies under `AEGIS_SUBAGENT_LOCK=1`—any edit to `.guardrails.json`, `lefthook.yml`, `.githooks/`, `.git/hooks/`, `.aegis/baseline.json`, `.claude/settings.json`, `.codex/hooks.json`, or `.github/workflows/`; blocks `SKIP=...`, `git -c core.hooksPath=...`, and shell deletion of hooks.
+2. **Symlink Traversal Resolution**: Resolves symlinks via `realpathSync` / `readlinkSync` (including dangling links and uncreated leaf paths) before checking `frozenPaths` and `taskScope`.
+3. **Shell Write Side-Door Defense**: Extracts write targets from `>`, `>>`, `tee`, `sed -i` / `perl -i`, `cp`, and `mv` (safely ignoring `>=`, `=>`, `/dev/null`) and validates them against freeze locks, copies, guardrail configs, and `taskScope`.
+4. **Tokenized Git Anti-Cheat**: Properly tokenizes shell quotes and global flags to catch `git -C /x commit --no-verify`, `git commit -am`, `git add .` during locked tasks, and `git push origin +main` force refspecs.
+5. **Malformed Payload Fail-Safe**: Unparseable non-empty hook JSON returns `force_ask` instead of failing open as `allow`.
+
+### 3.2 Clean Architecture Inward-Dependency Guard & Debt Ratchet ([arch-guard.mjs](./core/arch-guard.mjs) + [baseline.mjs](./core/baseline.mjs))
+
+| Layer Classification | Default Path Patterns | `rank` | Allowed Targets | Hard-Blocked Dependencies |
+| :--- | :--- | :---: | :--- | :--- |
+| **`Domain`** | `domain/`, `entities/` | `0` | Stdlib & same-domain pure logic | **0 ORM/DB, 0 Web frameworks, 0 cloud SDKs, 0 env reads, 0 outer/ports/usecase** |
+| **`Ports`** | `port/`, `ports/` | `1` | `domain` | `usecase`, `outer`, `repository/`, ORM/frameworks/env reads |
+| **`UseCase`** | `usecase/`, `usecases/`, `application/` | `2` | `domain`, `ports` | `outer`, `repository/`, ORM/frameworks/env reads, sibling module internals |
+| **`Outer`** | `infra/`, `adapter/`, `dao/`, `handler/`, `controller/`, `router/` | `3` | Inner layers & external drivers | Reaching into another module's private `infra/dao/repository/model` |
+| **`Query` (Bypass)** | `query/`, `queries/`, `readmodel/`, `*_query.*`, `*.query.*` | `98` | Direct read ORM/SQL allowed | **Pragmatic CQRS bypass: no forced 3-layer boilerplate for pure reads** |
+| **`CompositionRoot`** | `cmd/`, `di/`, `bootstrap/`, `main.*`, `wire.go`, `app.module.ts` | `99` | Wires concrete implementations | Exempt—single entrypoint deciding concrete adapters |
+
+- **Alias & Multi-Line Import Resolution**: Parses `tsconfig.json` / `jsconfig.json` (JSONC) `paths` (`@db/*`) and `go.mod` module prefixes, handles multi-line Go `import (...)` diffs accurately, runs 3-color DFS circular dependency detection (`detectCircularDependencies`), and supports incremental brownfield onboarding via `.aegis/baseline.json` (`--save` / `--shrink`).
+
+### 3.3 Dynamic Task Scope Lock & Diff-Bound Test Proof ([task-scope.mjs](./core/task-scope.mjs))
+
+- Stores `.aegis-task-scope.json` and `.aegis-verify.json` inside `.git/` (resolved via `git rev-parse --git-dir`), keeping `git status` clean and isolating parallel `git worktree` agents automatically.
+- Boundary-safe rule matching (`normRel === rule || normRel.startsWith(rule + '/')`) prevents prefix collisions (`internal/order/domain_extra/` cannot bypass `internal/order/domain`).
+- `AEGIS_SUBAGENT_LOCK=1` locks down restricted workers from running `aegis task unlock`.
+
+### 3.4 Scoped Diff Gates, 12-Rule Redacted Secrets & Kernel Offline Cage ([verify-guardrails.mjs](./core/verify-guardrails.mjs) + [secret-guard.mjs](./core/secret-guard.mjs) + [offline-runner.mjs](./core/offline-runner.mjs))
+
+- **Lockfile & Binary Hygiene**: Automatically skips `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `go.sum`, `Cargo.lock`, images, and NUL-byte binaries from `>1,500`-line monolith bloat alerts.
+- **12-Rule Secret Scanner (`secret-guard.mjs`)**: Detects OpenAI, Anthropic, GitHub (`ghp_/gho_/github_pat_`), GitLab, Slack, Stripe, Google API, AWS, Aliyun, private keys, and DB credential URIs; skips mock placeholders (`EXAMPLE`/`DUMMY`/`localhost`) and audited suppressions (`aegis:allow-secret reason: ...`); **redacts every match to `****[REDACTED]`**.
+- **Prompt-Injection Diff Guard & Kernel Sandbox**: Blocks diff comments trying to instruct `code-auditor` to bypass rules, and wraps optional host CLIs inside `sandbox-exec` (macOS) / `unshare -rn` (Linux) with telemetry env vars disabled.
+
+### 3.5 Physically Read-Only Auditor & SHA-256 Stamp ([code-auditor.md](./agents/code-auditor.md) + [review-pack.mjs](./core/review-pack.mjs))
+
+- `code-auditor` runs with `inheritMcp: false` and read-only tools `[read_file, run_command]` (blocked from writes or mutating git/shell commands when `AEGIS_READONLY=1`), verifies 8 dimensions, treats all diff text strictly as untrusted data, and issues `.git/.aegis-stamp` bound to the staged diff SHA-256.
+
+### 3.6 Dual-Layer 0-Token Self-Evolution & Bundled Skills ([core/learn.mjs](./core/learn.mjs) + `skills/`)
+
+Bundled skills (`task-breakdown`, `code-review`, `aegis-learn`) plus `aegis learn` compile team conventions into `.aegis/` (repo-shared) or `~/.aegis/custom/` (personal cross-project, preserved across reinstall/uninstall) as zero-Token `PreToolUse` and diff blocks.
+
+---
+
+## 4. Stack Separation, Task Breakdown & SOPs
+
+- **Scoped Init**: Pure frontend repos strip `sql`, `architecture`, and Go/Python AST rules; monorepos generate isolated `AGENTS.md` cards inside `server/` & `web/` (`miniapp/`, `mobile/`, etc.). See [BACKEND_STANDARD.md](./templates/standards/BACKEND_STANDARD.md), [FRONTEND_STANDARD.md](./templates/standards/FRONTEND_STANDARD.md), and [COLLABORATION_STANDARD.md](./templates/standards/COLLABORATION_STANDARD.md).
+- **Stage 0 Task Breakdown ([TASK_BREAKDOWN_STANDARD.md](./templates/standards/TASK_BREAKDOWN_STANDARD.md))**: Clarify ambiguities ➔ classify `S/M/L` ➔ 3 read-only checks (canonical modules / callers / monolith line counts) ➔ build backend changes **Inside-Out** (`Domain+Tests ➔ Ports ➔ UseCase ➔ Outer Adapters ➔ Composition Root`, skipping boilerplate for `query/`) ➔ trigger Stop-Loss Re-Plan on 2 consecutive failures or scope overflow.
+- **Dedicated Workflows ([WORKFLOW_AND_COMMIT_STANDARD.md](./templates/standards/WORKFLOW_AND_COMMIT_STANDARD.md))**: Separate `feat`, `fix` (root cause + mandatory regression test), and `refactor` (zero behavior change, strictly separate commit) enforced by `aegis check-commit`.
+
+---
+
+## 5. Four Practical Playbooks
+
+### Playbook 1: Standard Feature / Bug Fix Loop
+```bash
+aegis task lock --name "order-refund" --allow "internal/order/domain,internal/order/ports,internal/order/usecase"
+aegis task verify -- go test ./internal/order/...
+git add internal/order/
+aegis check --staged --require-test
+aegis review --packet
+aegis review --stamp --reviewer code-auditor --require-test
+aegis task unlock
+git commit -m "feat(order): enforce domain refund window check"
+```
+
+### Playbook 2: Brownfield Legacy Repo Onboarding (`Baseline` Ratchet)
+```bash
+aegis init
+aegis baseline --save                      # Captures legacy monolith & arch violations in .aegis/baseline.json
+aegis baseline --check                     # Fails only on new violations/cycles; legacy entries stay grandfathered
+aegis baseline --shrink                    # Shrinks baseline after debt cleanup (refuses bloat without --force)
+```
+
+### Playbook 3: Multi-Agent / Swarm Worker Isolation (`git worktree`)
+```bash
+AEGIS_TASK_NAME="worker-order" \
+AEGIS_ALLOWED_PATHS="internal/order/domain,internal/order/usecase" \
+AEGIS_FORBIDDEN_PATHS="internal/payment,web/" \
+AEGIS_SUBAGENT_LOCK=1 \
+aegis hook pre-tool-use
+```
+
+### Playbook 4: Compile Mistakes into Permanent 0-Token Blocks
+```bash
+aegis learn add --project --domain backend \
+  --title "Ban naive time.Now()" --reason "Use clock.NowUTC()" --forbid "time\\.Now\\(\\)"
+aegis learn promote L-xxxxxxxx             # Promote to ~/.aegis/custom/ across all repos
+```
+
+---
+
+## 6. CLI Reference, `.guardrails.json` Dictionary & API
+
+| Command | Flags | Purpose |
+| :--- | :--- | :--- |
+| `aegis install-global` | `--dry-run`, `--home <dir>` | Install runtime & mount Antigravity, Claude Code, Codex CLI |
+| `aegis uninstall-global` | `--dry-run`, `--home <dir>` | Cleanly remove global mounts while keeping `~/.aegis/custom/` |
+| `aegis init` | `--scope auto\|backend\|frontend\|fullstack`, `--force` | Scaffold scoped `AGENTS.md`, AST rules & portable git hooks |
+| `aegis task` | `lock --allow --forbid --name`, `status`, `unlock`, `verify -- <cmd>` | Dynamic allowlist locks & diff-bound test verification proof |
+| `aegis baseline` | `--save [--force]`, `--shrink`, `--check`, `--json` | Brownfield debt baseline ratchet (shrink-only) |
+| `aegis check` | `--staged` / `--all`, `--strict-stamp`, `--require-test`, `--no-external` | Full static, arch, cycle, redacted secret & offline scanner gate |
+| `aegis check-commit` | `--file <path>` / `--message <text>` | Validate `<type>(<scope>): <subject>`, anti-slop & `refactor+fix` split |
+| `aegis review` | `--packet`, `--stamp [--require-test]`, `--verify-stamp` | Build anti-injection packet & issue/verify SHA-256 review stamp |
+| `aegis learn` | `add [--forbid --pair --freeze]`, `list`, `promote <id>`, `remove <id>` | Project & global self-evolution registry |
+| `aegis doctor` | `--json`, `--home <dir>` | Audit mounts, 12-rule redacted secrets & kernel sandbox readiness |
+
+<details>
+<summary>Full <code>.guardrails.json</code> Schema, Environment Variables &amp; Node.js ESM API</summary>
+
+| Field | Default | Purpose |
+| :--- | :--- | :--- |
+| `projectScope` | `"auto"` | `"backend" \| "frontend" \| "fullstack"` gate scoping |
+| `frozenPaths` | `["legacy/", "third_party/", "test-reports/"]` | Permanently blocked paths across edit tools & shell side-doors |
+| `globalShellPaths` | `["web/src/App.tsx", "web/src/index.css"]` | Shared shell files requiring explicit `force_ask` confirmation |
+| `monolithLineThreshold` / `monolithMaxNetGrowth` | `1500` / `30` | Net line growth cap on legacy non-lock/non-binary files |
+| `requireReviewStamp` / `requireVerifiedTest` | `false` / `false` | Require matching `.aegis-stamp` and `.aegis-verify.json` on `aegis check` |
+| `architecture` | `{ enabled: true, ignoreTests: true, enforceModuleIsolation: true, detectCycles: true, layers, moduleRoots, forbiddenTechPackages }` | Clean Architecture layer mapping, alias check & DFS cycle gate (omitted for pure frontend) |
+| `pairedSync` | `[]` | Enforce paired updates (e.g., routes + API contract docs) |
+
+**Environment Variables:** `AEGIS_HOME`, `AEGIS_READONLY=1`, `AEGIS_ALLOWED_PATHS`, `AEGIS_FORBIDDEN_PATHS`, `AEGIS_TASK_NAME`, `AEGIS_SUBAGENT_LOCK=1`.
+
+**ESM API:** `import { evaluatePreToolHook, runGuardrailsCheck, scanArchitectureContent, detectCircularDependencies, saveBaseline, shrinkBaseline, redactSecrets, lockTaskScope, recordTaskVerification, writeReviewStamp } from 'aegis-guard';`
+
+</details>
+
+---
+
+## 7. Ecosystem Comparison
+
+| Capability | Prompt Rules Only | Single-Host Hook Scripts | `dependency-cruiser` / `tach` | `gitleaks` + `lefthook` | **Aegis** |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Pre-Write `<5ms` Blocking (`PreToolUse`)** | ✕ | ✓ (1 host) | ✕ | ✕ | **✓ Antigravity + Claude + Codex** |
+| **Symlinks, Shell `>` & Self-Protection** | ✕ | Rarely | ✕ | ✕ | **✓ Full bypass defense** |
+| **Multi-Lang Clean Arch + Aliases + Cycles** | ✕ | ✕ | ✓ (1 lang each) | ✕ | **✓ Go/TS/Py zero-dep + `query/` bypass** |
+| **Shrink-Only Debt `Baseline` Ratchet** | ✕ | ✕ | ✓ | ✕ | **✓ Built-in `.aegis/baseline.json`** |
+| **12-Rule `REDACTED` Secrets (Zero Echo)** | ✕ | Rarely | ✕ | ✓ (needs custom ignores) | **✓ Mock-safe & redacted stdout** |
+| **Task Lock + Test Proof + Isolated Stamp** | ✕ | ✕ | ✕ | ✕ | **✓ `task lock/verify` + SHA-256 stamp** |
+| **Dependencies & Context Schema Tax** | 0 deps / Rules tax | Script upkeep | Language ecosystem deps | Binary tool | **✓ 0 `npm` deps · 0 MCP tax** |
+
+---
+
+## 8. Frequently Asked Questions
+
+1. **Does `aegis` conflict with `agy-fast`, `tokless`, or Claude/Codex HUD hooks?**
+   No—`hook-router.mjs` natively parses `mcp_agy-fast_fast_apply_edits` / `run_checks` payloads in `< 5 ms`, and `install-global` merges hook entries non-destructively without overwriting existing HUD/status hooks.
+2. **How do I add a justified exception without disabling guardrails?**
+   Append an explicit `reason:` (or `原因:`) comment on that line (e.g., `// nolint:errcheck reason: closed cleanly` or `// aegis:allow-secret reason: unit test mock`). Unexplained suppressions remain blocked.
+3. **Can I customize layer folder names if my repo doesn't use `domain/ports/usecase`?**
+   Yes—override `architecture.layers` in `.guardrails.json`. Unlayered utility repos (`unclassified`) trigger zero false positives.
+4. **What can a Harness like `aegis` NOT replace?**
+   Business correctness (e.g., refund formulas), architectural trade-offs, and automated refactoring of pre-existing 3,000-line spaghetti files (though `+30` caps + `baseline` stop further bloat).
+
+---
+
+## 9. Security Boundaries, Anatomy & Zero-Network Audit
+
+<details>
+<summary>Inspect repository tree &amp; 2-minute local offline verification commands</summary>
 
 ```text
 aegis/
-├── bin/aegis.mjs                      # [CLI Router] Dispatches check, check-commit, review, init, doctor, install-global, hook
-├── core/                              # [Zero-Dep Engine] Pure Node.js standard library modules
-│   ├── hook-router.mjs                #   ├── Multi-protocol PreToolUse blocker + dynamic task lock + arch guard + commit check
-│   ├── arch-guard.mjs                 #   ├── Zero-dep Clean Architecture inward-dependency & cross-module isolation guard
-│   ├── task-scope.mjs                 #   ├── Dynamic allowed_paths task lock & diff-bound test verification proof (.aegis-verify.json)
-│   ├── commit-check.mjs               #   ├── Conventional Commit validator, anti-slop filter, and mixed refactor+fix detector
-│   ├── verify-guardrails.mjs          #   ├── Scoped git-diff engine (task scope + arch + backend SQL/locks + frontend + test proof)
-│   ├── offline-runner.mjs             #   ├── OS kernel offline sandbox runner (sandbox-exec / unshare -rn / DO_NOT_TRACK)
-│   ├── review-pack.mjs                #   ├── Review packet builder & SHA-256 .git/.aegis-stamp issuer/verifier
-│   ├── learn.mjs                      #   ├── Dual-layer self-evolution engine (project + ~/.aegis/custom/ 0-Token blockers)
-│   ├── init-project.mjs               #   ├── Scoped stack detector (backend/frontend/fullstack), subdir isolation, dual git hooks
-│   ├── install-global.mjs             #   ├── Safe multi-host installer/uninstaller (preserves HUD hooks & ~/.aegis/custom/)
-│   └── doctor.mjs                     #   └── Read-only host auditor (mount drift, redacted secrets, learned rule count)
-├── templates/                         # [Portable Blueprints] Split standards/ (6 packs incl. Self-Evolution), adapters & AST rules
-├── plugin.json & hooks.json           # [Native Plugin] Portable Antigravity plugin manifest & dynamic path-resolving hook
-├── rules/ & agents/ & skills/         # [Plugin Assets] Global rules, read-only code-auditor, code-review, task-breakdown & aegis-learn
-├── index.mjs                          # [ESM API] Programmatic exports
-├── install.sh & install.ps1           # [Installers] macOS/Linux & Windows setup scripts
-└── test/aegis.test.mjs                # [Test Suite] Unit & integration suite
+├── bin/aegis.mjs                      # Unified zero-dep CLI entrypoint
+├── core/                              # Pure Node.js >= 20 modules (0 external deps, 0 internal cycles)
+│   ├── hook-router.mjs                # Multi-protocol PreToolUse blocker + self-protection + symlink/shell defense
+│   ├── arch-guard.mjs                 # Clean Architecture guard + tsconfig/go.mod aliases + DFS cycle detection
+│   ├── task-scope.mjs                 # Dynamic allowed_paths lock & diff-bound test proof (.git/.aegis-verify.json)
+│   ├── secret-guard.mjs               # 12-rule redacted secret & DB-URI scanner (zero plaintext echo)
+│   ├── baseline.mjs                   # Brownfield debt ratchet (.aegis/baseline.json)
+│   ├── commit-check.mjs               # Conventional Commits, anti-slop & shell tokenizer
+│   ├── config.mjs & git-utils.mjs     # Shared config loader & SHA-256 git diff primitives
+│   ├── verify-guardrails.mjs          # Scoped diff gate (lockfile-safe + scope + arch + prompt-injection + baseline)
+│   ├── offline-runner.mjs             # OS kernel offline cage (sandbox-exec / unshare -rn / DO_NOT_TRACK)
+│   ├── review-pack.mjs                # Anti-injection review packet & SHA-256 stamp issuer/verifier
+│   ├── learn.mjs                      # Dual-layer self-evolution store (project .aegis/ + ~/.aegis/custom/)
+│   ├── init-project.mjs               # Scoped stack detector, subdir isolation & portable git hooks
+│   ├── install-global.mjs             # Non-destructive multi-host installer/uninstaller
+│   └── doctor.mjs                     # Read-only host mount, redacted secret & sandbox auditor
+├── templates/ & assets/               # Domain standards, adapters, local SVG badges, showcases & diagrams
+├── plugin.json & hooks.json           # Native Antigravity plugin manifest & hook descriptor
+├── rules/ & agents/ & skills/         # Global rules, physically read-only code-auditor & 3 skills
+└── test/aegis.test.mjs                # 15 end-to-end & adversarial bypass test suites
 ```
-
----
-
-## 6. Compatibility & Quick Start
-
-| Host / Environment | Scoped Rules | `PreToolUse` Blocking | Read-Only Reviewer | Pre-Commit & Commit-Msg |
-| :--- | :---: | :---: | :---: | :---: |
-| **Google Antigravity** | Native `rules/AGENTS.md` + subdirs | Standard + `apply_edits` MCP + Shell | `agents/code-auditor.md` | `aegis check` + `check-commit` |
-| **Claude Code** | `~/.claude/CLAUDE.md` | Non-destructive merge into `settings.json` | `~/.claude/agents/code-auditor.md` | `aegis check` + `check-commit` |
-| **Codex CLI** | `~/.codex/AGENTS.md` + `high` effort | Non-destructive merge into `hooks.json` | Isolated readonly session | `aegis check` + `check-commit` |
-| **Cursor / Any Git Repo** | Root + `web/AGENTS.md` | Portable `.githooks/pre-commit` & `commit-msg` | `aegis review --packet` | `aegis check --staged` + `check-commit` |
 
 ```bash
-git clone https://github.com/sinking-ai/aegis.git && cd aegis
-node ./bin/aegis.mjs doctor
-node ./bin/aegis.mjs install-global --dry-run
-node ./bin/aegis.mjs install-global
-
-cd /path/to/your-project
-aegis init --scope auto    # auto | backend | frontend | fullstack
-aegis task lock --name "order-core" --allow "internal/order/domain,internal/order/ports"
-aegis task verify -- npm test
-aegis check --staged
-aegis review --stamp --reviewer code-auditor
-aegis task unlock
-git commit -m "fix(frontend): abort stale tenant query on tab switch"
-
-# Persist learned mistakes as 0-Token hard guardrails (project-shared or global ~/.aegis/custom/)
-aegis learn add --project --domain backend --title "Ban naive time.Now" --reason "Use clock.NowUTC()" --forbid "time\\.Now\\(\\)"
-aegis learn promote <L-xxxxxxxx>
+npm test                                       # 15/15 unit & adversarial suites
+node ./bin/aegis.mjs check --all --no-external # Dogfood static gate check
+node ./bin/aegis.mjs doctor                    # Host audit
+npm pack --dry-run                             # Verify zero-dep tarball contents
 ```
 
-## 7. Dual-Layer Self-Evolution (`aegis learn` + `aegis-learn`)
+</details>
 
-See [SELF_EVOLUTION_STANDARD.md](./templates/standards/SELF_EVOLUTION_STANDARD.md): persist repo-specific conventions in `.aegis/` + `.guardrails.json`, or personal cross-project guardrails in `~/.aegis/custom/` (preserved across upgrades and uninstalls), turning anti-patterns directly into zero-Token `PreToolUse` and `aegis check` blocks.
-
-## 8. Zero-Network Guarantee
-
-`aegis` contains no telemetry, analytics, or update-check network calls. Optional third-party CLIs (`gitleaks`, `ast-grep`, `squawk`, `ruff`) are invoked with `DO_NOT_TRACK=1`, `GOPROXY=off`, and `TRIVY_DISABLE_TELEMETRY=true` inside OS kernel network-isolation cages (`sandbox-exec` / `unshare -rn`) whenever supported.
+- **Zero-Network Guarantee**: `aegis` contains zero telemetry, analytics, update checks, or outbound network client code. Any optional host scanner runs with `DO_NOT_TRACK=1`, `GOPROXY=off`, and `TRIVY_DISABLE_TELEMETRY=true` inside OS kernel network-isolation cages (`sandbox-exec` / `unshare -rn`).
 
 ## License
 
-[MIT](./LICENSE)
+[MIT](./LICENSE) · See [CONTRIBUTING.md](./CONTRIBUTING.md) and [SECURITY.md](./SECURITY.md).

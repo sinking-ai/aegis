@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" width="960" height="430" fill="none">
+  <defs>
+    <linearGradient id="archBgEn" x1="0" y1="0" x2="960" y2="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#070B14" />
+      <stop offset="100%" stop-color="#0F172A" />
+    </linearGradient>
+    <linearGradient id="coreStrokeEn" x1="24" y1="100" x2="936" y2="335" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="50%" stop-color="#0EA5E9" />
+      <stop offset="100%" stop-color="#10B981" />
+    </linearGradient>
+  </defs>
+
+  <rect width="960" height="430" rx="16" fill="url(#archBgEn)" stroke="#1E293B" stroke-width="1.5" />
+
+  <!-- Top Section: Multi-Host Triggers -->
+  <text x="480" y="28" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12" font-weight="700" letter-spacing="1">MULTI-HOST ENTRYPOINTS (ZERO MCP SCHEMA TAX · ZERO NETWORK OUTBOUND)</text>
+
+  <g font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" text-anchor="middle">
+    <rect x="28" y="42" width="212" height="44" rx="8" fill="#0F1D32" stroke="#0284C7" stroke-width="1.2" />
+    <text x="134" y="61" fill="#E0F2FE" font-size="12.5" font-weight="700">Google Antigravity</text>
+    <text x="134" y="77" fill="#7DD3FC" font-size="10.5">Native Plugin + apply_edits MCP Hook</text>
+
+    <rect x="258" y="42" width="212" height="44" rx="8" fill="#0F1D32" stroke="#0284C7" stroke-width="1.2" />
+    <text x="364" y="61" fill="#E0F2FE" font-size="12.5" font-weight="700">Claude Code</text>
+    <text x="364" y="77" fill="#7DD3FC" font-size="10.5">settings.json Hook + code-auditor</text>
+
+    <rect x="488" y="42" width="212" height="44" rx="8" fill="#0F1D32" stroke="#0284C7" stroke-width="1.2" />
+    <text x="594" y="61" fill="#E0F2FE" font-size="12.5" font-weight="700">Codex CLI</text>
+    <text x="594" y="77" fill="#7DD3FC" font-size="10.5">hooks.json + high reasoning effort</text>
+
+    <rect x="718" y="42" width="214" height="44" rx="8" fill="#0F1D32" stroke="#0284C7" stroke-width="1.2" />
+    <text x="825" y="61" fill="#E0F2FE" font-size="12.5" font-weight="700">Cursor / Git Hooks / CI</text>
+    <text x="825" y="77" fill="#7DD3FC" font-size="10.5">.githooks + GitHub Actions Gate</text>
+  </g>
+
+  <path d="M134 86V108M364 86V108M594 86V108M825 86V108" stroke="#38BDF8" stroke-width="1.5" stroke-dasharray="3 3" />
+
+  <!-- Outer Harness Container -->
+  <rect x="24" y="108" width="912" height="236" rx="12" fill="#0A1220" stroke="url(#coreStrokeEn)" stroke-width="1.5" />
+  <text x="44" y="131" fill="#38BDF8" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12.5" font-weight="700">AEGIS 4-LAYER PHYSICAL HARNESS (PURE NODE.JS &gt;= 20 STDLIB · 0 DEPS · 0 INTERNAL CYCLES)</text>
+
+  <!-- Layer 1 -->
+  <rect x="40" y="146" width="204" height="182" rx="9" fill="#101A2E" stroke="#1E3A5F" stroke-width="1.2" />
+  <rect x="40" y="146" width="204" height="32" rx="9" fill="#132542" />
+  <text x="54" y="166" fill="#7DD3FC" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12" font-weight="700">Layer 0 &amp; 1 · Rules &amp; Scope</text>
+  <g font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="11" fill="#CBD5E1">
+    <text x="54" y="198" fill="#F8FAFC" font-weight="600">• S / M / L Task Breakdown SOP</text>
+    <text x="54" y="216">• 3-check recon &amp; 2-fail stop-loss</text>
+    <text x="54" y="236" fill="#F8FAFC" font-weight="600">• Physical Stack Isolation</text>
+    <text x="54" y="254">• Isolated server/ &amp; web/ AGENTS</text>
+    <text x="54" y="274" fill="#F8FAFC" font-weight="600">• Dynamic Task Lock (task lock)</text>
+    <text x="54" y="292">• .git/.aegis-task-scope.json</text>
+    <text x="54" y="314" fill="#38BDF8" font-size="10.5">➔ Canonical modules &amp; strict scope</text>
+  </g>
+
+  <path d="M248 237H260M256 232L261 237L256 242" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Layer 2 -->
+  <rect x="264" y="146" width="206" height="182" rx="9" fill="#101A2E" stroke="#1E3A5F" stroke-width="1.2" />
+  <rect x="264" y="146" width="206" height="32" rx="9" fill="#132542" />
+  <text x="278" y="166" fill="#7DD3FC" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12" font-weight="700">Layer 2 · &lt;5ms PreToolUse</text>
+  <g font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="11" fill="#CBD5E1">
+    <text x="278" y="198" fill="#F8FAFC" font-weight="600">• Multi-Protocol Pre-Write Block</text>
+    <text x="278" y="216">• Frozen dirs · copies · shell prompt</text>
+    <text x="278" y="236" fill="#F8FAFC" font-weight="600">• 5-Way Anti-Bypass Defense</text>
+    <text x="278" y="254">• realpath symlinks · &gt;/cp targets</text>
+    <text x="278" y="274" fill="#F8FAFC" font-weight="600">• Self-Protection &amp; Git Tokenizer</text>
+    <text x="278" y="292">• Blocks --no-verify / git -C / -am</text>
+    <text x="278" y="314" fill="#38BDF8" font-size="10.5">➔ Malformed JSON -&gt; force_ask safe</text>
+  </g>
+
+  <path d="M474 237H486M482 232L487 237L482 242" stroke="#10B981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Layer 3 -->
+  <rect x="490" y="146" width="210" height="182" rx="9" fill="#0D1F2D" stroke="#0D9488" stroke-width="1.2" />
+  <rect x="490" y="146" width="210" height="32" rx="9" fill="#0F2D3A" />
+  <text x="504" y="166" fill="#5EEAD4" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12" font-weight="700">Layer 3 · Arch &amp; Offline Gate</text>
+  <g font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="11" fill="#CBD5E1">
+    <text x="504" y="198" fill="#F8FAFC" font-weight="600">• Clean Arch Inward Dependency</text>
+    <text x="504" y="216">• tsconfig/go.mod aliases + cycles</text>
+    <text x="504" y="236" fill="#F8FAFC" font-weight="600">• Shrink-Only Debt Baseline</text>
+    <text x="504" y="254">• Legacy grandfathered · lockfile safe</text>
+    <text x="504" y="274" fill="#F8FAFC" font-weight="600">• 12-Rule REDACTED Secrets</text>
+    <text x="504" y="292">• sandbox-exec / unshare -rn cage</text>
+    <text x="504" y="314" fill="#34D399" font-size="10.5">➔ Pragmatic query/ CQRS bypass</text>
+  </g>
+
+  <path d="M704 237H716M712 232L717 237L712 242" stroke="#10B981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Layer 4 -->
+  <rect x="720" y="146" width="200" height="182" rx="9" fill="#0C2122" stroke="#10B981" stroke-width="1.2" />
+  <rect x="720" y="146" width="200" height="32" rx="9" fill="#0F2F2C" />
+  <text x="734" y="166" fill="#6EE7B7" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12" font-weight="700">Layer 4 · Isolated Sign-Off</text>
+  <g font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="11" fill="#CBD5E1">
+    <text x="734" y="198" fill="#F8FAFC" font-weight="600">• Diff-Bound Test Proof</text>
+    <text x="734" y="216">• .git/.aegis-verify.json binding</text>
+    <text x="734" y="236" fill="#F8FAFC" font-weight="600">• Read-Only code-auditor</text>
+    <text x="734" y="254">• inheritMcp: false + anti-injection</text>
+    <text x="734" y="274" fill="#F8FAFC" font-weight="600">• Tamper-Evident SHA-256 Stamp</text>
+    <text x="734" y="292">• .git/.aegis-stamp auto-invalidates</text>
+    <text x="734" y="314" fill="#34D399" font-size="10.5">➔ Verified L1 / L2 / L3 sign-off</text>
+  </g>
+
+  <!-- Bottom Self-Evolution Feedback Loop -->
+  <rect x="24" y="358" width="912" height="54" rx="10" fill="#0D192B" stroke="#0EA5E9" stroke-width="1.2" />
+  <text x="44" y="381" fill="#38BDF8" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12.5" font-weight="700">Dual-Layer 0-Token Self-Evolution Loop (aegis learn add / promote)</text>
+  <text x="44" y="400" fill="#CBD5E1" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="11.5">Compiles fixed mistakes into .aegis/learned-rules.json (team-shared) or ~/.aegis/custom/ (personal, upgrade-safe), enforcing them at Layer 2 &amp; 3 with 0 Token cost.</text>
+  <path d="M820 344V358M367 358V344M362 350L367 344L372 350" stroke="#38BDF8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="112" height="20" viewBox="0 0 112 20" role="img" aria-label="runtime deps: 0">
+  <rect width="112" height="20" rx="3" fill="#0F172A" />
+  <rect x="82" width="30" height="20" rx="3" fill="#0284C7" />
+  <rect x="82" width="4" height="20" fill="#0284C7" />
+  <g fill="#FFFFFF" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="11">
+    <text x="41" y="14" font-weight="500" fill="#E2E8F0">runtime deps</text>
+    <text x="97" y="14" font-weight="700" fill="#FFFFFF">0</text>
+  </g>
+</svg>

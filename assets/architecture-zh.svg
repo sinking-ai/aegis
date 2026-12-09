@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" width="960" height="430" fill="none">
+  <defs>
+    <linearGradient id="archBg" x1="0" y1="0" x2="960" y2="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#070B14" />
+      <stop offset="100%" stop-color="#0F172A" />
+    </linearGradient>
+    <linearGradient id="coreStroke" x1="24" y1="100" x2="936" y2="335" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="50%" stop-color="#0EA5E9" />
+      <stop offset="100%" stop-color="#10B981" />
+    </linearGradient>
+  </defs>
+
+  <rect width="960" height="430" rx="16" fill="url(#archBg)" stroke="#1E293B" stroke-width="1.5" />
+
+  <!-- Top Section: Multi-Host Triggers -->
+  <text x="480" y="28" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="700" letter-spacing="1">AI 编程宿主与触发入口（零 MCP Schema 上下文税 · 零代码外联）</text>
+
+  <g font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" text-anchor="middle">
+    <rect x="28" y="42" width="212" height="44" rx="8" fill="#0F1D32" stroke="#0284C7" stroke-width="1.2" />
+    <text x="134" y="61" fill="#E0F2FE" font-size="12.5" font-weight="700">Google Antigravity</text>
+    <text x="134" y="77" fill="#7DD3FC" font-size="10.5">原生 Plugin + apply_edits MCP Hook</text>
+
+    <rect x="258" y="42" width="212" height="44" rx="8" fill="#0F1D32" stroke="#0284C7" stroke-width="1.2" />
+    <text x="364" y="61" fill="#E0F2FE" font-size="12.5" font-weight="700">Claude Code</text>
+    <text x="364" y="77" fill="#7DD3FC" font-size="10.5">settings.json Hook + code-auditor</text>
+
+    <rect x="488" y="42" width="212" height="44" rx="8" fill="#0F1D32" stroke="#0284C7" stroke-width="1.2" />
+    <text x="594" y="61" fill="#E0F2FE" font-size="12.5" font-weight="700">Codex CLI</text>
+    <text x="594" y="77" fill="#7DD3FC" font-size="10.5">hooks.json + high 推理档对齐</text>
+
+    <rect x="718" y="42" width="214" height="44" rx="8" fill="#0F1D32" stroke="#0284C7" stroke-width="1.2" />
+    <text x="825" y="61" fill="#E0F2FE" font-size="12.5" font-weight="700">Cursor / Git Hooks / CI</text>
+    <text x="825" y="77" fill="#7DD3FC" font-size="10.5">.githooks + GitHub Actions 门禁</text>
+  </g>
+
+  <!-- Down Arrows -->
+  <path d="M134 86V108M364 86V108M594 86V108M825 86V108" stroke="#38BDF8" stroke-width="1.5" stroke-dasharray="3 3" />
+
+  <!-- Outer Harness Container -->
+  <rect x="24" y="108" width="912" height="236" rx="12" fill="#0A1220" stroke="url(#coreStroke)" stroke-width="1.5" />
+  <text x="44" y="131" fill="#38BDF8" font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="12.5" font-weight="700">AEGIS 四道纵深物理防线（纯 Node.js &gt;= 20 标准库 · 零第三方依赖 · 内核零环路）</text>
+
+  <!-- Layer 1 -->
+  <rect x="40" y="146" width="204" height="182" rx="9" fill="#101A2E" stroke="#1E3A5F" stroke-width="1.2" />
+  <rect x="40" y="146" width="204" height="32" rx="9" fill="#132542" />
+  <text x="54" y="166" fill="#7DD3FC" font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="700">第 0 &amp; 1 层 · 分端立规与锁单</text>
+  <g font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" fill="#CBD5E1">
+    <text x="54" y="198" fill="#F8FAFC" font-weight="600">• S / M / L 接单拆单 SOP</text>
+    <text x="54" y="216">• 只读勘探三必查 &amp; 2连败熔断</text>
+    <text x="54" y="236" fill="#F8FAFC" font-weight="600">• 前后端按目录物理隔离</text>
+    <text x="54" y="254">• server/ 与 web/ 独立 AGENTS</text>
+    <text x="54" y="274" fill="#F8FAFC" font-weight="600">• 动态范围锁 (task lock)</text>
+    <text x="54" y="292">• .git/.aegis-task-scope.json</text>
+    <text x="54" y="314" fill="#38BDF8" font-size="10.5">➔ 事前划清边界与唯一标准件</text>
+  </g>
+
+  <path d="M248 237H260M256 232L261 237L256 242" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Layer 2 -->
+  <rect x="264" y="146" width="206" height="182" rx="9" fill="#101A2E" stroke="#1E3A5F" stroke-width="1.2" />
+  <rect x="264" y="146" width="206" height="32" rx="9" fill="#132542" />
+  <text x="278" y="166" fill="#7DD3FC" font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="700">第 2 层 · &lt;5ms PreToolUse</text>
+  <g font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" fill="#CBD5E1">
+    <text x="278" y="198" fill="#F8FAFC" font-weight="600">• 写盘前实时拦截 (多协议)</text>
+    <text x="278" y="216">• 冻结路径 · 拷贝文件 · 壳弹窗</text>
+    <text x="278" y="236" fill="#F8FAFC" font-weight="600">• 5 重抗绕过安全加固</text>
+    <text x="278" y="254">• realpath 软链 · Shell 重定向</text>
+    <text x="278" y="274" fill="#F8FAFC" font-weight="600">• 护栏自保护 &amp; 反作弊分词</text>
+    <text x="278" y="292">• 封杀 --no-verify / git -C / -am</text>
+    <text x="278" y="314" fill="#38BDF8" font-size="10.5">➔ 畸形载荷降级 force_ask 兜底</text>
+  </g>
+
+  <path d="M474 237H486M482 232L487 237L482 242" stroke="#10B981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Layer 3 -->
+  <rect x="490" y="146" width="210" height="182" rx="9" fill="#0D1F2D" stroke="#0D9488" stroke-width="1.2" />
+  <rect x="490" y="146" width="210" height="32" rx="9" fill="#0F2D3A" />
+  <text x="504" y="166" fill="#5EEAD4" font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="700">第 3 层 · 架构与断网门禁</text>
+  <g font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" fill="#CBD5E1">
+    <text x="504" y="198" fill="#F8FAFC" font-weight="600">• 整洁架构向内依赖守卫</text>
+    <text x="504" y="216">• tsconfig/go.mod 别名 + 循环环路</text>
+    <text x="504" y="236" fill="#F8FAFC" font-weight="600">• Baseline 债务棘轮 &amp; 锁文件免伤</text>
+    <text x="504" y="254">• 老债豁免 · 新债 0 容忍 · 只减不增</text>
+    <text x="504" y="274" fill="#F8FAFC" font-weight="600">• 12 类脱敏密钥 + SQL/前端红线</text>
+    <text x="504" y="292">• sandbox-exec / unshare 物理断网</text>
+    <text x="504" y="314" fill="#34D399" font-size="10.5">➔ 纯查询 query/ 豁免不硬套三层</text>
+  </g>
+
+  <path d="M704 237H716M712 232L717 237L712 242" stroke="#10B981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Layer 4 -->
+  <rect x="720" y="146" width="200" height="182" rx="9" fill="#0C2122" stroke="#10B981" stroke-width="1.2" />
+  <rect x="720" y="146" width="200" height="32" rx="9" fill="#0F2F2C" />
+  <text x="734" y="166" fill="#6EE7B7" font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="700">第 4 层 · 写审隔离与盖章</text>
+  <g font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" fill="#CBD5E1">
+    <text x="734" y="198" fill="#F8FAFC" font-weight="600">• Diff 绑定实测通过凭据</text>
+    <text x="734" y="216">• .git/.aegis-verify.json 防伪</text>
+    <text x="734" y="236" fill="#F8FAFC" font-weight="600">• 物理只读 code-auditor</text>
+    <text x="734" y="254">• inheritMcp: false + 防注入守卫</text>
+    <text x="734" y="274" fill="#F8FAFC" font-weight="600">• SHA-256 防篡改印章</text>
+    <text x="734" y="292">• .git/.aegis-stamp 审后改行作废</text>
+    <text x="734" y="314" fill="#34D399" font-size="10.5">➔ L1 / L2 / L3 分级核验交付</text>
+  </g>
+
+  <!-- Bottom Self-Evolution Feedback Loop -->
+  <rect x="24" y="358" width="912" height="54" rx="10" fill="#0D192B" stroke="#0EA5E9" stroke-width="1.2" />
+  <text x="44" y="381" fill="#38BDF8" font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="12.5" font-weight="700">双层 0-Token 自进化闭环 (aegis learn add / promote)</text>
+  <text x="44" y="400" fill="#CBD5E1" font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="11.5">将日常纠偏与审计抓出的反模式固化为 .aegis/learned-rules.json（项目团队共享）或 ~/.aegis/custom/（个人跨项目升级不丢），直接反哺第 2 层 &amp; 第 3 层 0-Token 物理拦截。</text>
+  <path d="M820 344V358M367 358V344M362 350L367 344L372 350" stroke="#38BDF8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

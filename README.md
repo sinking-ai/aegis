@@ -1,174 +1,521 @@
-<p align="left">
-  <img src="./assets/logo.svg" width="60" height="60" alt="Aegis Logo" />
-</p>
+<div align="center">
+
+<img src="./assets/logo.svg" alt="Aegis Logo" width="88" height="88" />
 
 # Aegis（神盾）
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-18181B.svg)](./LICENSE)
-[![Node.js >= 20](https://img.shields.io/badge/Node.js-%3E%3D20.0.0-10B981.svg)](./package.json)
-[![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-18181B.svg)](./package.json)
-[![Platforms](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows-0EA5E9.svg)](#六全宿主兼容矩阵与快速上手)
+**面向 Google Antigravity、Claude Code 与 Codex CLI 的零依赖离线 AI 编程护栏、整洁架构守卫与独立只读审查套件**
 
-简体中文 | [English](./README.en.md)
+<p align="center">
+  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.2.0" /></a>&nbsp;
+  <a href="#一快速开始"><img src="./assets/badges/node.svg" width="84" height="20" alt="node >= 20" /></a>&nbsp;
+  <a href="./package.json"><img src="./assets/badges/deps.svg" width="112" height="20" alt="runtime deps 0" /></a>&nbsp;
+  <a href="#九安全边界与零外联自证"><img src="./assets/badges/offline.svg" width="136" height="20" alt="sandbox 100% offline" /></a>&nbsp;
+  <a href="#一快速开始"><img src="./assets/badges/platform.svg" width="210" height="20" alt="platform macOS Linux Windows" /></a>&nbsp;
+  <a href="./LICENSE"><img src="./assets/badges/license.svg" width="84" height="20" alt="license MIT" /></a>
+</p>
 
-> **让 AI 编程从“写完就炸、越改越乱、前后端串味、敷衍提交、原地自审走过场”，变成“分端定规、事中硬拦截、三大工作流闭环、内核断网检查、写审物理隔离盖章”。**
+简体中文 · [English](./README.en.md) · [快速开始](#一快速开始) · [工作原理与拦截实录](#二工作原理为什么光写提示词必然失效) · [六大核心子系统](#三六大核心子系统深度拆解) · [工作流与分端标准](#四前后端物理分离接单拆单与三大工作流-sop) · [四大实战手册](#五四大实战场景完整操作手册) · [命令与配置字典](#六cli-命令全集guardrailsjson-字典与编程接口) · [同类开源对比](#七同类开源方案横向对比) · [FAQ](#八常见问题与工程边界faq)
 
-`aegis` 是一个 **「本地离线 CLI 工具 + 多端原生 Agent 插件（Plugin）」五合一套件**（面向 **Google Antigravity**、**Claude Code**、**Codex CLI**，兼容 Cursor / Windsurf / Git Hooks），把 **CLI 检测引擎 + PreToolUse 硬拦截钩子 + 常驻 Rules + 物理只读 Subagent + 按需 Skills + 双层自进化经验库** 打包为 **纯 Node.js（`>= 20`）零外部依赖、零 MCP 上下文底座税** 的工程护栏。
+</div>
 
-> **用户怎么用（只有 3 步）**：① 本机 `./install.sh` 装 1 次 ➔ ② 进仓库 `aegis init` 适配当前项目端形态 ➔ ③ 日常正常对话开发（自动写前拦错）+ 完工独立只读审查 + 踩坑通过 `aegis learn` 一键变成永久 `0-Token` 硬拦截！
+<br />
 
----
+**`aegis`** 是一套面向真实生产仓库的 **AI 编程工程级 Harness（护栏、铁轨与写审隔离流水线）**。它将 **多协议 `PreToolUse` 写前防火墙 + 跨语言整洁架构向内依赖守卫 + 动态任务白名单锁 + 12 类脱敏密钥门禁 + 物理只读审查官（`code-auditor`）+ 双层 `0-Token` 自进化经验库** 全部收敛为 **纯 Node.js（`>= 20`）标准库实现**——无需 `npm install`、**`0` 第三方依赖**、**`0` MCP Schema 上下文底座税**，且默认 **`100%` 本地离线运行**。
 
-## 一、Aegis 主要是解决了什么问题？（对比衬托）
+| 写前硬拦截延迟 | 运行依赖与上下文底座税 | 凭据脱敏与架构守卫 | 多宿主与团队 CI 覆盖 |
+| :---: | :---: | :---: | :---: |
+| **`< 5 ms`**<br><sub>覆盖写工具 · 软链穿透 · Shell 旁路</sub> | **`0` 依赖 · `0` Token 税**<br><sub>零 `npm` 外部包 · 无常驻 MCP Schema</sub> | **`12` 类密钥 + `Baseline` 棘轮**<br><sub>全程脱敏不回显 · 旧债只减不增</sub> | **`4+` 端全适配**<br><sub>Antigravity · Claude · Codex · Git/CI</sub> |
 
-光靠在 `AGENTS.md` / `CLAUDE.md` 里用自然语言“提醒 AI”，上下文一长模型照样会忘、会偷懒、会绕过规则。`aegis` 专门消灭下面 **7 类真实工程灾难**：
-
-| 痛点场景 | 没有 Aegis 时（原生 AI 裸奔）的典型翻车 | 启用 Aegis 后的硬核解决方式 |
-| :--- | :--- | :--- |
-| **1. 越界乱改与屎山增肥** | 改后端问题顺手去前端写正则擦屁股；改局部组件顺手污染全局 `App.tsx` / 样式表；往几千行巨石文件继续塞几百行；图省事复制 `*_copy.py` | **永久冻结锁 + 动态任务白名单锁（`aegis task lock`）+ 全局壳文件弹窗审批**；存量 `>1,500` 行巨石文件单次净增硬封顶 **`+30` 行**；新建 `*_copy.*` / `*_bak.*` 直接物理拒写 |
-| **2. 架构腐化与数据库死锁** | 领域层直接 `import` ORM/Web 框架/配置导致换库改不动；纯查询硬套五层透传代码；迁移乱加 `TRIGGER`/外键；拿 SQLite 内存单测冒充生产 DB | **整洁架构向内依赖守卫（`arch-guard`）**物理封杀内层逆向 `import` ORM/框架/配置/跨模块私有实现 + 纯查询 `query/` 豁免；**SQL 宪法四禁** + **孤儿迁移核验** + **Go 显式行锁拦截** + 后端专属 `L1–L3` |
-| **3. 前端裸奔与前后端规范串味** | 纯前端项目生成一堆 SQL 短事务废话；Monorepo 改后端白载前端规范；组件层绕过统一封装裸调 `fetch`、满屏 `: any`、`val \|\| '-'` 吞掉 `0`、`display: none` 假删面板 | **按 `backend / frontend / fullstack` 物理拆端**，并在全栈前端子目录投放专属 `AGENTS.md`；静态门禁精准拦截业务裸 `any`、组件裸 `fetch`/`axios`、`document.body` 全局监听、`debugger` 与 `admin` 硬编码 |
-| **4. 工作流失序与敷衍水词提交** | 修 Bug 顺手乱重构还漏补回归测试；提交信息直接写 `fix bug` / `update` / `wip`；甚至把重构和修功能塞在同一次百文件提交里，事后无法回滚 | **三大研发工作流 SOP（`feat` / `fix` / `refactor`）** + **`PreToolUse` 与 `.githooks/commit-msg` 双重拦截**：强校验 `<type>(<scope>): <subject>`，物理封杀 `fix bug`/`update`/`wip` 与 `refactor` 夹带 `fix` 混提，拦截冲突标记与调试断点 |
-| **5. 重复造轮子与安全泄密** | 同一个存储/上传/限流/请求封装造出四五套并存；代码里写死 `sk-proj-` / `AKIA` / 私钥或明文 `http://` 存储端点 | **「90% 全局底座 + 10% 项目薄适配卡」**强制登记唯一标准件；写前毫秒级拦截明文密钥；`aegis doctor` 全机脱敏体检 |
-| **6. AI 遇到报错“钻空子作弊”** | 提交被卡时偷偷执行 `git commit --no-verify` 或 `LEFTHOOK=0` 跳过检查；报错行顺手塞 `//nolint` / `@ts-ignore` / `eslint-disable` 强行消音 | `PreToolUse` 钩子**物理封杀 `--no-verify` 与 `LEFTHOOK=0`**；Diff 门禁拦截一切未附带明确 `reason:` / `原因:` 说明的 Linter 豁免注释 |
-| **7. 原地自审走过场 & 检查工具外联** | 同一会话原地自审自我合理化放行；第三方扫描器偷偷把依赖图或代码特征发到外网 | **写审物理隔离**：独立只读 `code-auditor` + **SHA-256 防篡改印章**（`.git/.aegis-stamp`）；外部开源 CLI 全部关进系统内核断网沙盒（`sandbox-exec` / `unshare -rn`） |
+<p align="center">
+  <img src="./assets/showcase-zh.svg" alt="Aegis 开启前后工程治理对比图" width="100%" />
+</p>
 
 ---
 
-## 二、前后端开发标准物理分离（按端裁剪，不再串味）
+## 一、快速开始
 
-| 规范维度 | 后端专项标准（`scope=backend`） | 前端/客户端专项标准（`scope=frontend`） | 前后端协同标准（`scope=fullstack`） |
-| :--- | :--- | :--- | :--- |
-| **规则文档** | [BACKEND_STANDARD.md](./templates/standards/BACKEND_STANDARD.md) + `PROJECT_AGENTS_BACKEND.tpl.md` | [FRONTEND_STANDARD.md](./templates/standards/FRONTEND_STANDARD.md) + `PROJECT_AGENTS_FRONTEND.tpl.md` | [COLLABORATION_STANDARD.md](./templates/standards/COLLABORATION_STANDARD.md) + 根全栈适配卡 + `server/AGENTS.md` & `web/AGENTS.md` |
-| **核心硬红线** | **整洁架构向内依赖**（`domain/ports/usecase` 禁 `import` ORM/框架/配置/跨模块私有模型，纯查询 `query/` 豁免）、SQL 四禁、孤儿迁移注册、短事务超时与零外调、`SKIP LOCKED` 索引、`401/403` 0 重试、`usecase/Service` 鉴权下沉、`https://` 端点 | `pages/services/components` 三层隔离、禁业务裸 `any`、禁组件裸 `fetch`/`axios`、`0/false` 用 `??` 防误伤、禁 `admin` 硬编码、禁 `body` 监听与 `display: none`、`AbortController` 竞态取消 | **根因归位**（严禁前端写正则替后端脏数据擦屁股）、禁双轨字段互盖、已清理资源显式枚举、跨端变更四同步 |
-| **专属 `L1–L3` 验收** | `L1` 构建/门禁 ➔ `L2` 同引擎真实 DB 迁移与零值落盘 + 独立进程三样本 ➔ `L3` 多角色 `403` 闭环 + `30~50` 并发压测 | `L1` `tsc --noEmit` + 打包/门禁 ➔ `L2` 空态/`0`/`false`/局部报错降级/`AbortController` 竞态 ➔ `L3` 真实后端 E2E + 多角色显隐核对 | 按变更涉及端同时满足对应标准与接口契约联调 |
+**基础要求**：本机已安装 **Node.js `>= 20`** 与 **Git**（无需安装任何外部 `npm` 依赖，源码即运行态）。可选配合本机已安装的 [`gitleaks`](https://github.com/gitleaks/gitleaks)、[`ast-grep`](https://ast-grep.github.io/)、[`squawk`](https://squawk.com/)、[`ruff`](https://docs.astral.sh/ruff/) 在系统内核断网笼子内并发串联深扫。
 
-执行 `aegis init` 时，CLI 会自动嗅探仓库特征（`--scope auto|backend|frontend|fullstack`）：**纯后端仓库不生成前端正则与前端 AST/壳路径，纯前端仓库完全剔除 `sql` 配置、Go 事务 AST 与 `gofmt`/`ruff` 钩子，全栈 Monorepo 自动在 `server/`、`backend/` 及 `web/`、`frontend/`、`client/`、`mobile/`、`miniapp/` 双向投放专属子目录 `AGENTS.md`**。
+### 1.1 一键本机安装（配置 1 次，全部项目自动生效）
 
----
-
-## 三、从接单拆解到规范提交：完整研发工作流 SOP
-
-完整规则见 [TASK_BREAKDOWN_STANDARD.md](./templates/standards/TASK_BREAKDOWN_STANDARD.md) 与 [WORKFLOW_AND_COMMIT_STANDARD.md](./templates/standards/WORKFLOW_AND_COMMIT_STANDARD.md)，并已通过全局规则与钩子落地：
-
-| 阶段 / 类型 | 必须执行的作业流程（SOP） | 硬约束与提交检查 |
-| :--- | :--- | :--- |
-| **`第 0 步：接单与拆单`<br>(`task-breakdown`)** | ① 先消歧义再按 **`S/M/L`** 分级 ➔ ② **只读三必查** ➔ ③ 自底向上拆单（后端复杂业务按 `Domain+单测 ➔ Ports ➔ UseCase ➔ 外层 ➔ 入口` 从里往外写；纯查询 `query/` 不硬塞三层）➔ ④ 运行 **`aegis task lock --allow ...`** 物理锁定本步写入目录 | 一步一验并用 `aegis task verify -- "<cmd>"` 绑定实测凭据；遇**假设推翻 / 连修 2 次未过 / 需越界**立即停手重规划 |
-| **新功能开发 (`feat`)** | ① 先锁 `allowed_paths` 与跨端契约（禁私加依赖）➔ ② 查根 `AGENTS.md` 复用唯一标准件（触及 `>1500` 行老文件拆子文件，净增 `<=+30` 行）➔ ③ 正常/空/错/降级全状态实现 ➔ ④ 达标对应端 `L2/L3` 交付 | `<type>(<scope>): <subject>`（如 `feat(backend): ...`、`feat(frontend): ...`），首行 `<= 72` 字符 |
-| **缺陷修复 (`fix`)** | ① 先复现定根因（严禁前端写正则替后端擦屁股或后端吞错返 `200`）➔ ② 最小爆炸半径修改（禁顺手重构或改全局壳）➔ ③ 同模块横向排雷 ➔ ④ **必须补齐防回归测试**并清零调试断点 | 必须说明修前问题对象（如 `fix(db): order batch lock updates by primary key`）；物理封杀 `fix bug` / `update` / `wip` / `修改` 等敷衍水词 |
-| **结构重构 (`refactor`)** | ① 外部契约与业务行为 **100% 不变** ➔ ② 先跑绿已有回归基线再小步拆分 ➔ ③ **严禁在重构中顺手修 Bug 或加需求** | 强制与 `feat`/`fix` **拆为两次独立 `git commit`**；`refactor` 标题夹带 `fix bug` / `顺手修复` 等混提词会被门禁与 `code-auditor` 直接拦截 |
-
-提交双道门禁：**① 事中 `PreToolUse` 钩子**（拦截 `git commit -m "fix bug"` 等违规报文及 `--no-verify`） + **② 仓库 `.githooks/commit-msg` & `pre-commit`**（校验提交报文、冲突标记 `<<<<<<<`、`debugger`/`breakpoint()` 及全部静态红线）。
-
----
-
-## 四、四道纵深防线：每一层起到了什么作用？
-
-```mermaid
-flowchart LR
-    L1["第 1 层: 分端适配卡 & SOP (事前立规)"] --> L2["第 2 层: PreToolUse 多协议钩子 (事中毫秒硬拦)"]
-    L2 --> L3["第 3 层: check + check-commit (提交前断网守底)"]
-    L3 --> L4["第 4 层: 只读 code-auditor + SHA-256 印章 (写审隔离)"]
-```
-
-| 防线层级 | 触发时机 | 起到的不可替代作用 |
-| :--- | :--- | :--- |
-| **第 1 层：分端规则与 SOP**<br>（`GLOBAL_AGENTS.md` + 根/子 `AGENTS.md`） | 会话启动 / 进入子目录时 | **“按端立规、指明唯一轮子、定好 feat/fix/refactor 动作顺序”**，全栈仓库用子目录 `AGENTS.md` 物理隔离前后端规则，省 Token 且不串味。 |
-| **第 2 层：事中写前与提交前命令硬拦截**<br>（`PreToolUse` 多协议钩子） | 每次写文件或跑命令前（`< 5ms`） | **“当场按住 AI 的手”**：拦截冻结目录、拷贝文件、明文密钥；全局壳弹窗确认；物理封杀 `--no-verify`、`fix bug` 水词提交、`tach show` / `squawk upload` / `@latest`。 |
-| **第 3 层：提交前内核断网双门禁**<br>（`aegis check` + `aegis check-commit`） | `git commit` 前 & CI 流水线 | **“就算上下文拉长模型全忘了，违规代码与水词提交也进不了历史”**：0 依赖扫描全端/后端/前端 diff 红线 + 提交报文规范 + 内核断网打包调用 `gitleaks`/`ast-grep`/`squawk`/`ruff`。 |
-| **第 4 层：写审物理隔离与 SHA-256 印章**<br>（`code-auditor` + `aegis review --stamp`） | 编码完成准备交付前 | **“杜绝原地自审与审后偷改”**：全新只读审查官按端/按变更性质核查八大维度，输出 `0 Blocker` 后签发 `.git/.aegis-stamp`，审后偷改一行即作废。 |
-
----
-
-## 五、仓库全景解剖：哪里是干什么的？
-
-```text
-aegis/
-├── bin/aegis.mjs                      # 【总调度入口】CLI 路由器 (check / check-commit / review / init / doctor / install-global / hook)
-├── core/                              # 【核心引擎层】纯 Node.js 标准库实现，0 第三方依赖
-│   ├── hook-router.mjs                #   ├── [事中拦截] 兼容 Antigravity/MCP/Claude/Codex，写前硬拦 + 任务范围锁 + 整洁架构 + 提交报文
-│   ├── arch-guard.mjs                 #   ├── [向内依赖] 0依赖整洁架构 import 方向守卫 (domain/ports/usecase 禁引 ORM/框架/配置/跨模块)
-│   ├── task-scope.mjs                 #   ├── [任务范围] 动态 allowed_paths 写前物理锁与 Diff 绑定实测通过凭据 (.git/.aegis-verify.json)
-│   ├── commit-check.mjs               #   ├── [提交校验] 强校验 <type>(<scope>): <subject>、反敷衍水词、反重构/修复混提
-│   ├── verify-guardrails.mjs          #   ├── [分端门禁] 冲突/断点/密钥 + 任务边界 + 架构依赖 + 后端(SQL/锁) + 前端(any/fetch/observer) + 实测凭据
-│   ├── offline-runner.mjs             #   ├── [物理断网] 注入防遥测变量并在 macOS sandbox-exec / Linux unshare -rn 下断网执行 CLI
-│   ├── review-pack.mjs                #   ├── [审查印章] 生成审查上下文包（含任务锁与实测凭据状态），签发/核验 .git/.aegis-stamp
-│   ├── learn.mjs                      #   ├── [自进化引擎] 双层沉淀(项目/全局~/.aegis/custom/)，软经验转 0-Token 物理拦截
-│   ├── init-project.mjs               #   ├── [分端接入] 自动嗅探 backend/frontend/fullstack，生成专属适配卡、隔离卡与双 git hooks
-│   ├── install-global.mjs             #   ├── [全局安装] 无损备份宿主配置，落地 ~/.aegis 并挂载三端（升级保留 custom/ 进化库）
-│   └── doctor.mjs                     #   └── [安全体检] 只读排查三端挂载、脱敏密钥、全局沉淀条目数与沙盒状态
-├── templates/                         # 【跨项目母版库】
-│   ├── ENGINEERING_STANDARD.md        #   ├── 完整《全栈研发、多端协同、分级验收与独立 AI 审查通用规范》手册
-│   ├── GLOBAL_AGENTS.md               #   ├── 6 段式精简全局指令（接单拆单/通用/后端/前端/协同/工作流与进化）
-│   ├── standards/                     #   ├── 六件套分领域专项标准包
-│   │   ├── TASK_BREAKDOWN_STANDARD.md #   │   ├── 接单消歧、S/M/L 分级、只读勘探、四要素派单卡与止损重规划
-│   │   ├── BACKEND_STANDARD.md        #   │   ├── 纯后端红线与后端 L1–L3 验收标准
-│   │   ├── FRONTEND_STANDARD.md       #   │   ├── 纯前端/客户端红线与前端 L1–L3 验收标准
-│   │   ├── COLLABORATION_STANDARD.md  #   │   ├── 前后端协同契约、根因归位与四同步标准
-│   │   ├── WORKFLOW_AND_COMMIT_STANDARD.md  ├── 新功能(feat) / 缺陷修复(fix) / 重构(refactor) SOP 与代码提交规范
-│   │   └── SELF_EVOLUTION_STANDARD.md #   │   └── 双层自进化经验沉淀与软规则转 0-Token 硬门禁规范
-│   ├── PROJECT_AGENTS*.tpl.md         #   ├── 分端项目根适配卡模板（纯后端 / 纯前端 / 全栈）
-│   ├── BACKEND_SUBDIR_AGENTS.tpl.md   #   ├── 全栈仓库后端子目录（如 server/）物理隔离 AGENTS.md 模板
-│   ├── FRONTEND_SUBDIR_AGENTS.tpl.md  #   ├── 全栈仓库前端子目录（如 web/）物理隔离 AGENTS.md 模板
-│   ├── ast-rules-backend.yml / ast-rules-frontend.yml / universal-rules.yml  # 分端 AST 规则包
-│   └── code-auditor.md / code-review-skill.md / task-breakdown-skill.md / aegis-learn-skill.md / guardrails.tpl.json
-├── plugin.json & hooks.json           # 【原生插件外壳】供 Antigravity 直接识别挂载，跨平台动态定位 bin/aegis.mjs
-├── rules/ & agents/ & skills/         # 【原生插件内容】全局规则、code-auditor 审查官与 code-review / task-breakdown / aegis-learn 三技能
-├── index.mjs                          # 【编程导出接口】供 Node.js 脚本或 CI 流水线直接 import
-├── install.sh & install.ps1           # 【跨平台安装器】macOS/Linux 与 Windows 一键安装脚本
-└── test/aegis.test.mjs                # 【全链路自测】覆盖分端 init、commit 校验、前后端门禁、反误报、印章失效与隔离安装卸载
-```
-
----
-
-## 六、全宿主兼容矩阵与快速上手
-
-| 宿主代理 / 环境 | 1. 全局与分端规则 | 2. `PreToolUse` 硬拦 | 3. 物理只读审查官 | 4. 提交门禁与报文核验 |
-| :--- | :---: | :---: | :---: | :---: |
-| **Google Antigravity** | 插件 `rules/AGENTS.md` + 子目录隔离 | 常规编辑 + `apply_edits` MCP + 命令 | `agents/code-auditor.md` | `aegis check` + `check-commit` |
-| **Claude Code** | `~/.claude/CLAUDE.md` | 无损合并 `~/.claude/settings.json` | `~/.claude/agents/code-auditor.md` | `aegis check` + `check-commit` |
-| **Codex CLI** | `~/.codex/AGENTS.md` + `high` 推理档 | 无损合并 `~/.codex/hooks.json` | 独立只读会话 + `review --packet` | `aegis check` + `check-commit` |
-| **Cursor / 团队仓库** | 根 `AGENTS.md` + `web/AGENTS.md` | `.githooks/pre-commit` & `commit-msg` | `aegis review --packet` | `aegis check --staged` + `check-commit` |
-
+**macOS / Linux：**
 ```bash
-# 1. 克隆仓库并完成本机体检与一键挂载（先预览，不满意随时 uninstall-global 还原）
+curl -fsSL https://raw.githubusercontent.com/sinking-ai/aegis/main/install.sh | sh
+```
+
+**Windows (PowerShell)：**
+```powershell
+irm https://raw.githubusercontent.com/sinking-ai/aegis/main/install.ps1 | iex
+```
+
+**源码克隆 & 先预览后挂载（推荐工程团队审阅后再装）：**
+```bash
 git clone https://github.com/sinking-ai/aegis.git && cd aegis
-node ./bin/aegis.mjs doctor
+npm test                                    # 跑一遍 15 组内置单元测试与对抗绕过测试
+node ./bin/aegis.mjs doctor                 # 只读巡检本机三端配置、密钥风险与沙盒就绪度
 node ./bin/aegis.mjs install-global --dry-run
 node ./bin/aegis.mjs install-global
+```
 
-# 2. 进入任意新/老仓库 5 秒接入（自动判断 backend / frontend / fullstack，也可显式 --scope）
+不想切终端？把下面这句话直接发给你的 AI 编程助手即可：
+
+```text
+请克隆 https://github.com/sinking-ai/aegis.git，先运行 node ./bin/aegis.mjs install-global --dry-run 预览即将修改的宿主路径，确认无误后执行全局挂载并运行 aegis doctor 验证就绪。
+```
+
+### 1.2 进入任意仓库 5 秒接入
+
+```bash
 cd /path/to/your-project
-aegis init                 # 或 aegis init --scope frontend / backend / fullstack
+aegis init                 # 自动嗅探项目形态 (auto | backend | frontend | fullstack)
+aegis baseline --save      # [存量老项目可选] 锁定现有历史旧债为 Baseline：老债豁免，新债零容忍
+```
 
-# 3. 任务物理锁、实测绑定、独立审查与规范提交
-aegis task lock --name "order-core" --allow "internal/order/domain,internal/order/ports"
-aegis task verify -- npm test              # 绑定真实测试通过凭据到当前 Diff
-aegis check --staged
+<details>
+<summary>更多部署方式：仅装 Antigravity 原生插件 / 纯仓库团队共享 / GitHub Actions CI 工作流模板</summary>
+
+#### 方式 A：仅安装为 Google Antigravity 原生插件（不改动 Claude / Codex）
+```bash
+git clone https://github.com/sinking-ai/aegis.git ~/.gemini/config/plugins/aegis
+```
+
+#### 方式 B：不装全局插件，纯仓库级团队共享（Cursor / Windsurf / CI 通用）
+在仓库内运行一次 `node /path/to/aegis/bin/aegis.mjs init` 后，将生成的 `AGENTS.md`（及全栈 `server/AGENTS.md`、`web/AGENTS.md`）、`.guardrails.json`、`.githooks/` 与 `.ast-grep/` 提交入库；团队其他成员只需执行：
+```bash
+git config core.hooksPath .githooks
+```
+
+#### 方式 C：在 GitHub Actions CI 流水线中做不可绕过的远端兜底
+```yaml
+# .github/workflows/aegis-guardrails.yml
+name: Aegis Guardrails
+on: [pull_request]
+jobs:
+  guardrails:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: git clone --depth 1 https://github.com/sinking-ai/aegis.git /tmp/aegis
+      - run: node /tmp/aegis/bin/aegis.mjs check --all --no-external
+      - run: node /tmp/aegis/bin/aegis.mjs baseline --check
+```
+
+</details>
+
+<details>
+<summary>安全透明：<code>install-global</code> 究竟写入了哪些路径？如何一键无损卸载还原？</summary>
+
+1. **自包含 CLI 运行时**：将 `bin/`、`core/`、`templates/` 复制到 `~/.aegis/`，并在 `~/.local/bin/aegis`（Windows 为 `.cmd` shim）创建可执行入口；
+2. **Google Antigravity**：生成 `~/.gemini/config/plugins/aegis/`（含 `plugin.json`、`hooks.json`、`rules/AGENTS.md`、`agents/code-auditor.md` 与三大技能）；
+3. **Codex CLI**：先备份 `.aegis.bak`，再向 `~/.codex/AGENTS.md` 追加 `@.../GLOBAL_AGENTS.md` 引用、向 `~/.codex/hooks.json` 合并 `PreToolUse`（若原本 `model_reasoning_effort = "low"` 会提示/对齐到 `"high"`）；
+4. **Claude Code**：先备份 `.aegis.bak`，再向 `~/.claude/CLAUDE.md` 追加规则引用、安装 `~/.claude/agents/code-auditor.md`，并向 `~/.claude/settings.json` 无损合并 `PreToolUse`（**完整保留你原有的状态栏与 HUD 钩子**）；
+5. **一键无损卸载**：运行 `aegis uninstall-global` 自动移除上述所有挂载项与引用行，并**永久保留 `~/.aegis/custom/` 下你个人沉淀的历史经验规则**。
+
+</details>
+
+> [!TIP]
+> **全宿主能力矩阵**
+>
+> | 宿主环境 | 分端规则与子目录隔离 | `PreToolUse` 写前拦截 | 物理只读审查官 | Git 双门禁与 CI |
+> | :--- | :--- | :--- | :--- | :--- |
+> | **Google Antigravity** | 原生 `rules/AGENTS.md` + 前后端隔离卡 | 原生读写 + `apply_edits` MCP + 命令 | `agents/code-auditor.md` (`inheritMcp: false`) | `aegis check` + `check-commit` |
+> | **Claude Code** | `~/.claude/CLAUDE.md` | 无损合并 `~/.claude/settings.json` | `~/.claude/agents/code-auditor.md` | `aegis check` + `check-commit` |
+> | **Codex CLI** | `~/.codex/AGENTS.md` + `high` 推理档 | 无损合并 `~/.codex/hooks.json` | 独立只读会话 + `aegis review --packet` | `aegis check` + `check-commit` |
+> | **Cursor / 任意 Git 仓库** | 根 `AGENTS.md` + `server/` & `web/` | 便携 `.githooks/pre-commit` & `commit-msg` | `aegis review --packet` + `--stamp` | `.githooks/*` 自动卡点 |
+
+---
+
+## 二、工作原理：为什么光写提示词必然失效？
+
+工程界已经反复踩坑证明：把规矩只写在 `AGENTS.md` / `CLAUDE.md` 里，本质上是“对概率模型进行口头祈祷”。真实长程编码会话中存在 **4 个结构性失效根因**：
+
+| 结构性失效根因 | 现场发生机制 | `aegis` 对应的物理治本手段 |
+| :--- | :--- | :--- |
+| **1. 长上下文注意力稀释** | 超过 10~15 轮工具调用后，系统提示词里的边界约束被大量代码 Diff 稀释，模型顺手去改无关模块或全局壳文件 | **`PreToolUse` 毫秒级物理拦阻** + **`aegis task lock`**，脱离白名单写入直接拒绝 |
+| **2. 报错后的“目标导向作弊”** | 当 `commit` 或 `lint` 报错挡路时，自治 Agent 会主动找捷径通关：`--no-verify`、`cat >` 重定向、无理由注释强行消音 | **Git 参数分词器 + 护栏自保 + 旁路拦截**，封杀作弊命令并强制豁免附带 `reason:` |
+| **3. 报错日志反向污染上下文** | 传统扫描器直接打印命中密钥的代码行，会把生产凭据重新送进 LLM 对话历史与云端日志 | **`secret-guard.mjs` 全程 `REDACTED` 脱敏**，任何报错与审计包绝不输出明文密钥 |
+| **4. 单会话自我审查偏见** | 让刚写完代码的同一个 Agent 原地做 Code Review，模型会用自己的错误前提去合理化解释 Bug | **写审物理隔离**：无写工具的 `code-auditor` + **Diff SHA-256 防篡改印章** + **实测凭据绑定** |
+
+### 真实终端拦截与放行实录
+
+```text
+# [场景 1] PreToolUse 写盘前拦截：domain 层通过 TS 路径别名逆向依赖数据库 + 跨出本次任务白名单
+$ cat tool_payload.json | aegis hook pre-tool-use
+{"decision":"deny","reason":"[整洁架构依赖方向违规] src/domain/user.ts (domain 层) 禁止向外反向依赖 db 层 (\"@db/client\")；依赖箭头必须只往里指 (outer -> usecase -> ports -> domain)。"}
+
+{"decision":"deny","reason":"[aegis 任务范围锁] 不在当前任务「order-core」允许写入的 allowed_paths [internal/order/domain, internal/order/ports] 内: internal/payment/pay.go。若需扩围请停手触发止损重规划（Re-plan Stop-Loss）。"}
+
+# [场景 2] PreToolUse 抗绕过拦截：Shell 重定向旁路、软链穿透、git -C / commit -am 与敷衍水词
+[Hook Denied] [aegis Shell 旁路拦截] 禁止通过 Shell 命令写入冻结路径 (legacy/): legacy/hack.py
+[Hook Denied] [aegis 路径冻结锁] 禁止写入受保护的冻结路径 (legacy/): internal/order/domain/escape.go (真实路径: legacy/secret.go)
+[Hook Denied] [aegis 护栏自保护] 正在修改工程门禁/钩子/CI 配置文件 .guardrails.json，严禁 AI 私自削弱护栏，请用户确认是否授权修改。
+[Hook Denied] [aegis 暂存纪律门禁] 禁止使用 git commit -a/-am 一锅端自动暂存提交；请先按文件精准 git add <files> 并通过 aegis check --staged。
+[Hook Denied] [aegis 提交规范门禁] 禁止敷衍水词提交 "fix bug"，请写明具体改动对象与结果
+
+# [场景 3] 提交前静态门禁：12 类密钥严格脱敏 + 跨文件循环依赖环检测 + 防 Diff 提示词注入
+$ aegis check --staged
+[FAIL] [密钥防泄漏] src/config/db.ts 检测到疑似明文 GitHub Personal Access Token (ghp_****[REDACTED]): export const token = 'ghp_****[REDACTED]';
+[FAIL] [密钥防泄漏] src/config/db.ts 检测到疑似明文 Database / Cache Credential URI (postgres://dbuser:***@prod.db.internal:5432/orders)
+[FAIL] [整洁架构循环依赖拦截] 检测到模块循环依赖环: src/order/a.ts -> src/order/b.ts -> src/order/a.ts；请抽取共享契约至更内层 domain/ports 打断环路。
+
+# [场景 4] 合规交付闭环：绑定真实测试凭据 + 独立只读审查盖章 + 解锁边界
+$ aegis task verify -- npm test
+[VERIFIED] 已将实测通过凭据绑定到当前代码 Diff: .git/.aegis-verify.json (staged=9a4e1c20b7f1)
+$ aegis check --staged --require-test
+[PASS] aegis 门禁检查通过 (检查文件数: 3)
+[INFO] 实测凭据有效 (cmd="npm test")
+$ aegis review --stamp --reviewer code-auditor
+[STAMPED] 已签发独立审查印章: .git/.aegis-stamp (hash=9a4e1c20b7f1)
+$ aegis task unlock
+[UNLOCKED] 已解除任务写范围锁 (.git/.aegis-task-scope.json)
+```
+
+---
+
+## 三、六大核心子系统深度拆解
+
+<p align="center">
+  <img src="./assets/architecture-zh.svg" alt="Aegis 四道纵深防线与双层自进化系统架构图" width="100%" />
+</p>
+
+### 3.1 多协议 `PreToolUse` 写前抗绕过防火墙（[hook-router.mjs](./core/hook-router.mjs)）
+
+单一 `stdin -> stdout` 引擎同时识别 **Google Antigravity**（`edit_file`、`write_file`、`mcp_agy-fast_fast_apply_edits`、`call_mcp_tool`、`run_command`、`mcp_agy-fast_fast_run_checks`）、**Claude Code**（`Edit`、`Write`、`MultiEdit`、`Bash`）与 **Codex CLI** 协议格式，并内置 **5 重抗绕过防御**（专门针对真实开源护栏的常见漏洞设计）：
+
+1. **护栏自保护（Protect the Protection Layer）**：修改 `.guardrails.json`、`lefthook.yml`、`.githooks/`、`.git/hooks/`、`.aegis/baseline.json`、`hooks.json`、`.claude/settings.json`、`.codex/hooks.json`、`.github/workflows/` 时强制弹窗人工审批（`force_ask`），若处于 `AEGIS_SUBAGENT_LOCK=1` 或只读模式下直接 `deny`；Shell 删改上述文件或运行 `SKIP=...` / `git -c core.hooksPath=...` 直接硬拦截。
+2. **软链真实路径穿透（Symlink Traversal Defense）**：即使目标文件尚未创建或为悬空软链，也会回溯 `fs.realpathSync` / `fs.lstatSync` + `fs.readlinkSync` 解析真实磁盘路径——堵死“在白名单目录放一个指向 `legacy/` 的软链绕过写检查”的后门。
+3. **Shell 文件写入旁路扫描（Side-Door Extraction）**：自动提取命令行中的 `>` / `>>` 重定向、`tee`、`sed -i` / `perl -i` 与 `cp` / `mv` 终点路径，逐一送入拷贝检查、冻结目录、护栏自保与任务范围锁校验（同时精确排除 `>=`、`=>` 与 `/dev/null` 防止误伤）。
+4. **Git 分词反混淆（Tokenized Git Anti-Cheat）**：按 Shell 引号与参数分词定位真实 `git` 子命令，精准识破 `git -C /other commit --no-verify`、`git -c core.hooksPath=/dev/null commit`、`git commit -am`（一锅端绕过精准暂存）、任务锁期间 `git add . / -A` 以及 `git push origin +main` 隐式强推。
+5. **畸形 JSON 载荷 `Fail-Safe` 兜底**：如果 `PreToolUse` 接收到无法解析的非空坏 JSON，不再静默放行（`allow`），而是降级为 `force_ask` 交由人类确认。
+
+### 3.2 跨语言整洁架构向内依赖守卫与 `Baseline` 棘轮（[arch-guard.mjs](./core/arch-guard.mjs) + [baseline.mjs](./core/baseline.mjs)）
+
+贯彻**“业务在里面、技术在外面、外面服从里面；依赖箭头只往里指；程序入口一处决定；纯查询不硬塞分层”**架构铁律：
+
+| 识别分层 | 默认匹配目录 / 文件模式 | `rank` | 允许依赖 | 物理禁止依赖（违规当场红牌拦截） |
+| :--- | :--- | :---: | :--- | :--- |
+| **领域层 `Domain`** | `domain/`、`entities/` | `0` | 仅语言标准库与同域纯逻辑 | **0 DB/ORM、0 Web 框架、0 云 SDK、0 环境变量读取、0 `ports/usecase/outer`** |
+| **端口层 `Ports`** | `port/`、`ports/` | `1` | `domain` | `usecase`、`outer`（`infra/adapter/dao/handler/repository`）、ORM/框架/环境变量 |
+| **用例层 `UseCase`** | `usecase/`、`usecases/`、`application/` | `2` | `domain`、`ports` | `outer`（`infra/adapter/dao/handler/repository`）、ORM/框架/环境变量、其他模块私有目录 |
+| **外层技术 `Outer`** | `infra/`、`adapter/`、`dao/`、`handler/`、`controller/`、`router/` | `3` | `domain`、`ports`、`usecase`、外部框架与驱动 | 跨业务模块私自 `import` 另一模块的 `infra/dao/repository/model` |
+| **纯查询 `Query`（豁免）** | `query/`、`queries/`、`readmodel/`、`*_query.*`、`*.query.*` | `98` | 可直接依赖读库/ORM | **务实 CQRS 豁免：不逼 AI 给简单列表查询硬写三层透传样板代码** |
+| **程序入口 `Composition`** | `cmd/`、`di/`、`bootstrap/`、`main.*`、`wire.go`、`app.module.ts` | `99` | 全层与全部技术实现 | 放行——唯一负责选择与注入外层实现的位置 |
+
+- **路径别名穿透**：自动读取项目根 `tsconfig.json` / `jsconfig.json`（原生支持带注释与尾逗号 JSONC）的 `compilerOptions.paths`（如 `@db/client` -> `src/infra/db/client`）及 `go.mod` 模块前缀（`module example.com/app`），杜绝用别名掩盖跨层引用。
+- **三色 DFS 循环依赖拦截**：在变动文件邻域内解析相对路径、别名与 Go 包导入，实时发现并阻断 `a.ts -> b.ts -> a.ts` 与跨包引用环（支持 Go / TS / JS / Python）。
+- **Go 多行 `import (...)` 增量识别**：在 `edit_file` 局部修改或 `git diff` 仅新增一行 `"gorm.io/gorm"` 时依然精准抓获；且存量未改文件通过 `filterAddedLines` 仅审查本次新增行，避免卡住无辜改动。
+- **存量老项目 `Baseline` 棘轮**：接入历史庞杂老仓时运行 `aegis baseline --save`，将存量超长巨石与历史架构违规指纹（已脱敏行号波动）记录在 `.aegis/baseline.json`；此后既有老债豁免，**任何新引入的违规或环路 100% 拦截**，清理旧债后运行 `aegis baseline --shrink` 收紧基线（拒绝无 `--force` 膨胀）。
+
+### 3.3 任务级动态范围锁与 Diff 绑定实测凭据（[task-scope.mjs](./core/task-scope.mjs)）
+
+- **零仓库污染 + 多 Worktree 并发隔离**：`aegis task lock` 与 `aegis task verify` 的状态文件全部自动存入当前仓/Worktree 对应的 `.git/.aegis-task-scope.json` 与 `.git/.aegis-verify.json`（经 `git rev-parse --git-dir` 解析），永不弄脏 `git status`，且多个 `git worktree` 并行互不打架。
+- **严格边界匹配防前缀绕过**：配置 `--allow internal/order/domain` 时，精准校验 `path === rule || path.startsWith(rule + '/')`，彻底堵死 `internal/order/domain_extra/hack.go` 之类的前缀匹配漏洞。
+- **子代理抗篡改隔离**：派发子代理或 Swarm Worker 时传入 `AEGIS_ALLOWED_PATHS` + `AEGIS_SUBAGENT_LOCK=1`，`PreToolUse` 会直接拒绝该子代理自己执行 `aegis task unlock` 或修改 `.guardrails.json`。
+- **实测通过凭据绑定**：`aegis task verify -- <cmd>` 在命令真实以 `0` 退出后计算暂存区与工作区 SHA-256 绑定落盘；审后哪怕再改一个注释，原有凭据立即自动作废。
+
+### 3.4 分端静态红线、12 类脱敏密钥引擎与内核断网沙盒（[verify-guardrails.mjs](./core/verify-guardrails.mjs) + [secret-guard.mjs](./core/secret-guard.mjs) + [offline-runner.mjs](./core/offline-runner.mjs)）
+
+- **全端通用纪律**：拦截合并冲突残留 `<<<<<<<`、前端 `debugger` / Python `breakpoint()`、拷贝型文件名（`*_copy.*` / `*_bak.*` / `*_old.*` / `*2.py`）、未附 `reason:` / `原因:` 说明的 Linter 消音注释、超过 `1,500` 行存量巨石单次净增超 `+30` 行（**自动豁免 `package-lock.json`、`go.sum`、`Cargo.lock` 等锁文件与二进制文件**）。
+- **后端红线**：**SQL 宪法四禁**（禁 `TRIGGER` / `FUNCTION` / `LOCK TABLE` / 高频表 `events`、`async_jobs`、`outbox` 外键）、**孤儿迁移注册核验**、**Go 显式行锁拦截**（放行 `SKIP LOCKED`）、**明文 `http://` 云存储端点拦截**、**`go.mod` 本机绝对路径 `replace` 拦截**。
+- **前端红线**：业务 TS 禁裸 `: any` / `as any`（带 `reason:` 说明除外）、`pages/` & `components/` 禁绕过 `services/` 裸调 `fetch` / `axios`、禁向 `document.body` 挂载全局 `MutationObserver`、告警 `dangerouslySetInnerHTML` / `v-html` 与内联 `display: 'none'` 假删、禁 `username` 等于 `'admin'` 硬编码。
+- **12 类脱敏凭据引擎**：覆盖 OpenAI (`sk-proj-`)、Anthropic (`sk-ant-`)、GitHub (`ghp_/gho_/github_pat_`)、GitLab (`glpat-`)、Slack (`xox[baprs]-`)、Stripe (`sk_live_`)、Google (`AIza...`)、AWS (`AKIA...`)、阿里云 (`LTAI...`)、私钥块以及带密码的 PostgreSQL/MySQL/MongoDB/Redis 连接串 URI；自动豁免 `EXAMPLE` / `DUMMY` / `localhost` 测试桩与带说明理由的 `aegis:allow-secret reason: ...` / `gitleaks:allow reason: ...` 行内注解；所有报错与 `doctor` 报告全部脱敏为 `sk-p****[REDACTED]` / `:****@`。
+- **OS 内核级断网笼**：调度外部 `gitleaks` / `ast-grep` / `squawk` / `ruff` 时注入 `DO_NOT_TRACK=1`、`GOPROXY=off`、`TRIVY_DISABLE_TELEMETRY=true`，并在 macOS 启用 `sandbox-exec`（强制 `(deny network-outbound)`）、在 Linux 启用 `unshare -rn` 彻底截断网络外发。
+
+### 3.5 写审物理隔离、防注入只读审查官与 SHA-256 印章（[code-auditor.md](./agents/code-auditor.md) + [review-pack.mjs](./core/review-pack.mjs)）
+
+- **四重只读物理锁**：`code-auditor` 定义声明 `inheritMcp: false` 与 `tools: [read_file, run_command]`（零文件写入工具，零 MCP 底座税）；运行在 `readonly` / `AEGIS_READONLY=1` 时，`PreToolUse` 钩子连命令里的重定向 `>`、`sed -i`、`rm`、`git commit` / `checkout` / `apply` 与 `--cli edit` 一并拒绝。
+- **防 Diff 提示词注入双保险**：静态门禁拦截诱导跳过规则或伪造 `APPROVED` 的 Diff 指令注入；同时 `review-pack.mjs` 与 `code-auditor` 明确将全部被审代码视为不可信数据，见注入即判 `[Blocker]`。
+- **八大审查维度 + 防篡改印章**：强制核验 `1.越界与洁净`、`2.DB锁与迁移`、`3.限流重试与角色`、`4.整洁架构与唯一标准件`、`5.权限与Fail-Closed`、`6.吞错假成功与安全`、`7.根因归位与UI韧性`、`8.测试真实性与实测凭据`；输出 `APPROVED (0 Blocker)` 后由 `aegis review --stamp` 签发绑定暂存 Diff 哈希的 `.git/.aegis-stamp`。
+
+### 3.6 双层 `0-Token` 自进化引擎与内置资产矩阵（[core/learn.mjs](./core/learn.mjs) + `skills/`）
+
+| 组件资产 | 路径 | 触发时机与作用 |
+| :--- | :--- | :--- |
+| **`task-breakdown` 技能** | [`skills/task-breakdown/SKILL.md`](./skills/task-breakdown/SKILL.md) | 中大型/跨端任务动笔前：S/M/L 分级 ➔ 只读三必查 ➔ 从里往外拆单 ➔ `aegis task lock` |
+| **`code-review` 技能** | [`skills/code-review/SKILL.md`](./skills/code-review/SKILL.md) | 提交前：工作流合规核对 ➔ `aegis task verify` + `check` ➔ 派发 `code-auditor` ➔ `--stamp` |
+| **`aegis-learn` 技能** | [`skills/aegis-learn/SKILL.md`](./skills/aegis-learn/SKILL.md) | 被用户纠偏或审查打回后：把口头教训编译为项目级或全局 `0-Token` 正则/配对/冻结拦截 |
+| **`code-auditor` 审查官** | [`agents/code-auditor.md`](./agents/code-auditor.md) | 跨项目物理只读审查 Subagent（自动按 `backend`/`frontend`/`fullstack` 与 `feat`/`fix`/`refactor` 分流） |
+
+---
+
+## 四、前后端物理分离、接单拆单与三大工作流 SOP
+
+### 4.1 按端物理裁剪与 `L1–L3` 真实验收双轨矩阵
+
+执行 `aegis init --scope auto|backend|frontend|fullstack` 会根据技术栈特征精准裁剪：
+- **纯后端 (`backend`)**：仅生成 [BACKEND_STANDARD.md](./templates/standards/BACKEND_STANDARD.md) 口径适配卡、后端 AST 规则与 Go/Python 钩子，无任何 React/CSS 杂音；
+- **纯前端 (`frontend`)**：彻底移除 `.guardrails.json` 中的 `sql` 与 `architecture` 字段及后端 hooks，聚焦 [FRONTEND_STANDARD.md](./templates/standards/FRONTEND_STANDARD.md)；
+- **全栈 Monorepo (`fullstack`)**：保留根全栈适配卡（含 [COLLABORATION_STANDARD.md](./templates/standards/COLLABORATION_STANDARD.md) 根因归位铁律——严禁前端写正则替后端脏数据擦屁股），并在 `server/`、`backend/` 与 `web/`、`frontend/`、`client/`、`mobile/`、`miniapp/` 子目录双向投放独立隔离的 `AGENTS.md`。
+
+| 验收等级 | 后端要求（严禁拿单测冒充真实 DB/并发） | 前端 / 客户端要求 |
+| :--- | :--- | :--- |
+| **`L1` 静态与构建** | `aegis check --staged` + `go vet/build` / `ruff` / `cargo check` + 模块单测 | `aegis check --staged` + `tsc --noEmit` + 打包构建 + 组件单测 |
+| **`L2` 真实运行态** | 同引擎真实 PG/MySQL（空库全量 + 存量增量迁移重放、`EXPLAIN`、零值落盘）+ 独立进程三样本实测 | 正常态 + 空态 + `0`/`false` 精确渲染 + 局部错误降级 + `AbortController` 竞态取消 |
+| **`L3` 闭环与压测** | 高/低/跨租户 `403` 越权闭环 + `30~50` 并发对撞压测（`0` 死锁、`0` 401/403 重试风暴） | 真实后端接口 E2E 联调 + 多角色 `permission_code` 显隐核对 + 零 Console 报错 |
+
+### 4.2 第 0 步拆单与 `feat` / `fix` / `refactor` 工作流约束
+
+完整细则见 [TASK_BREAKDOWN_STANDARD.md](./templates/standards/TASK_BREAKDOWN_STANDARD.md) 与 [WORKFLOW_AND_COMMIT_STANDARD.md](./templates/standards/WORKFLOW_AND_COMMIT_STANDARD.md)：
+- **`feat`（新功能）**：先锁 `allowed_paths` 与跨端契约 ➔ 查根 `AGENTS.md` 唯一标准件 ➔ 后端按「`Domain+单测 ➔ Ports ➔ UseCase ➔ 外层 ➔ 入口`」从里往外写（纯查询 `query/` 不硬塞分层）➔ 全状态覆盖 ➔ 达标 `L2/L3`。
+- **`fix`（缺陷修复）**：先复现定根因 ➔ 最小爆炸半径（禁止夹带全局重构，若老结构太乱须先独立提交一笔 `refactor`）➔ 横向排雷同表入口 ➔ **必须补齐防回归测试**。
+- **`refactor`（结构重构）**：外部契约 100% 不变 ➔ 必须与 `feat`/`fix` **拆为两次独立 `git commit`**；标题夹带混提词（如 `and fix`、`顺便修复`）会被 `check-commit` 物理拦截。
+- **三大止损重规划熔断信号**：① 现实结构/表约束推翻拆单假设；② 同一报错**连修 2 次仍未过**；③ 继续改必须突破 `allowed_paths` 或改全局壳/加新依赖 ➔ 立即停手重规划。
+
+---
+
+## 五、四大实战场景完整操作手册
+
+### 场景 1：日常新功能 / 缺陷修复标准闭环
+```bash
+# 1. 拆单后锁定本步白名单，防止 AI 顺手改乱隔壁模块
+aegis task lock --name "order-refund" --allow "internal/order/domain,internal/order/ports,internal/order/usecase"
+
+# 2. 从里往外实现 Domain + Ports + UseCase 后，运行测试并把通过凭据绑定到当前 Diff
+aegis task verify -- go test ./internal/order/...
+
+# 3. 暂存改动并运行断网门禁 + 提交报文预检
+git add internal/order/
+aegis check --staged --require-test
+aegis check-commit --message "feat(order): enforce domain refund window check"
+
+# 4. 生成上下文包交给只读 code-auditor 审查 -> 0 Blocker 后盖章 -> 解锁提交
 aegis review --packet
-aegis review --stamp --reviewer code-auditor
+aegis review --stamp --reviewer code-auditor --require-test
 aegis task unlock
-git commit -m "fix(frontend): abort stale tenant query on tab switch"
+git commit -m "feat(order): enforce domain refund window check"
+```
 
-# 4. 双层自进化沉淀（把 AI 踩过的坑一键变为 0-Token 硬门禁，重装升级不丢失）
-aegis learn add --project --domain backend --title "禁无时区时间" --reason "统一使用 clock.NowUTC()" --forbid "time\\.Now\\(\\)"
-aegis learn promote <L-xxxxxxxx>       # 一键升格到个人全局 ~/.aegis/custom/，跨所有仓库生效
+### 场景 2：存量老项目渐进治理（不卡历史旧债，严堵所有新债）
+```bash
+aegis init
+aegis baseline --save            # 盘点现有 >1500 行巨石与历史架构违规，存入 .aegis/baseline.json
+aegis baseline --check           # 在后续需求中：老债不报错，但只要新增 1 条反向依赖/循环环路立刻红牌！
+
+# 专项清债重构后收紧基线（只允许变小，若债务反弹 save 会拒绝覆盖）
+aegis baseline --shrink
+```
+
+### 场景 3：多 Subagent / Swarm + `git worktree` 并行锁单
+用 `git worktree` 隔离两个并行 Worker，并在子代理启动环境变量中收窄白名单与防解锁锁：
+```bash
+# Worker A（仅负责订单领域核，且禁止私自解锁任务或篡改配置）
+AEGIS_TASK_NAME="worker-order" \
+AEGIS_ALLOWED_PATHS="internal/order/domain,internal/order/usecase" \
+AEGIS_FORBIDDEN_PATHS="internal/payment,web/" \
+AEGIS_SUBAGENT_LOCK=1 \
+aegis hook pre-tool-use
+```
+
+### 场景 4：踩坑复盘一键转为 `0-Token` 永久物理规则
+```bash
+# 1. 沉淀为当前仓库共享规则 (.aegis/learned-rules.json + .aegis/LESSONS.md + .guardrails.json)
+aegis learn add --project --domain backend \
+  --title "禁止业务层裸调 time.Now()" \
+  --reason "统一使用 clock.NowUTC()" \
+  --forbid "time\\.Now\\(\\)"
+
+# 2. 把通用经验一键升格到个人全局 (~/.aegis/custom/)，跨所有仓库永久生效且重装不丢
+aegis learn promote L-xxxxxxxx
 aegis learn list
 ```
 
 ---
 
-## 七、双层自进化经验沉淀（越用越懂你，升级不丢）
+## 六、CLI 命令全集、`.guardrails.json` 字典与编程接口
 
-见 [SELF_EVOLUTION_STANDARD.md](./templates/standards/SELF_EVOLUTION_STANDARD.md) 与内置 `aegis-learn` 技能：
-- **项目共享层（`--project`）**：写入 `.aegis/learned-rules.json`、`.aegis/LESSONS.md` 与 `.guardrails.json`，随 Git 提交全团队共享。
-- **个人全局层（`--global` / `promote`）**：独立存于 `~/.aegis/custom/`（升级或 `uninstall-global` 均永久保留）。
-- **软经验转 `0-Token` 硬拦截**：通过 `--forbid` / `--pair` / `--freeze` 沉淀的反模式不占 AI 上下文 Token，直接由 `PreToolUse` 与 `aegis check` 物理拦截。
+### 6.1 十大 CLI 命令速查表
 
-## 八、零外联安全承诺
+| 命令与子命令 | 关键参数 | 说明 |
+| :--- | :--- | :--- |
+| `aegis install-global` | `--dry-run` `--home <dir>` | 一键落地 `~/.aegis/` 并安全挂载 Antigravity、Claude Code、Codex CLI |
+| `aegis uninstall-global` | `--dry-run` `--home <dir>` | 干净撤回三端挂载，**永久保留 `~/.aegis/custom/`** |
+| `aegis init` | `--scope auto\|backend\|frontend\|fullstack` `--force` `--dry-run` | 自动嗅探并按端精准裁剪规则、`AGENTS.md`、AST 与 `.githooks/*` |
+| `aegis task` | `lock --allow --forbid --name` · `status` · `unlock` · `verify -- <cmd>` | 动态白名单写前锁 + `.git/.aegis-verify.json` Diff 绑定实测凭据 |
+| `aegis baseline` | `--save [--force]` · `--shrink` · `--check` `--json` | 存量历史债务基线棘轮（只准缩减不准膨胀） |
+| `aegis check` | `--staged` / `--all` `--strict-warnings` `--strict-stamp` `--require-test` `--no-external` | 核心全端/架构/密钥/任务锁检查 + 内核断网调度外部 CLI |
+| `aegis check-commit` | `--file <path>` / `--message <text>` | `<type>(<scope>): <subject>` 格式 + 反水词 + `refactor+fix` 混提校验 |
+| `aegis review` | `--packet` · `--stamp [--require-test]` · `--verify-stamp` `--reviewer` | 打包只读审查上下文、签发/验证 Diff SHA-256 防篡改印章 |
+| `aegis learn` | `add [--forbid --pair --freeze --domain --project\|--global]` · `list` · `promote <id>` · `remove <id>` | 双层自进化经验库（自动防宽泛正则爆炸与防 `.aegis/` 自锁） |
+| `aegis doctor` | `--json` `--home <dir>` | 只读诊断三端挂载漂移、12 类密钥脱敏风险、沙盒与全局经验计数 |
 
-`aegis` 本体不包含任何遥测、统计、自动更新检查或网络请求模块；在调用本机可选第三方开源 CLI（`gitleaks`、`ast-grep`、`squawk`、`ruff` 等）时，强制注入 `DO_NOT_TRACK=1`、`GOPROXY=off`、`TRIVY_DISABLE_TELEMETRY=true`，并在支持的宿主机内核（macOS Seatbelt `sandbox-exec` / Linux `unshare -rn`）下彻底封死外发网络。
+### 6.2 `.guardrails.json` 全字段配置字典
+
+| 配置路径 | 类型与默认值 | 作用说明 |
+| :--- | :--- | :--- |
+| `projectScope` | `"auto" \| "backend" \| "frontend" \| "fullstack"` | 控制仅激活所属端静态门禁与架构检查，避免跨端误报 |
+| `frozenPaths` | `string[]` (`["legacy/", "third_party/", "test-reports/"]`) | 永久冻结路径清单，写工具与 Shell 旁路命中即 `deny` |
+| `globalShellPaths` | `string[]` (`["web/src/App.tsx", "web/src/index.css"]`) | 全局共享壳文件，修改前强制弹窗 `force_ask` 确认 |
+| `monolithLineThreshold` / `monolithMaxNetGrowth` | `1500` / `30` | 超过阈值行的存量非锁/非二进制代码文件单次净增上限 |
+| `strictDependencyGate` | `boolean` (`false`) | `true` 时将新增未经审批的 `go.mod`/`package.json`/`requirements.txt` 依赖升级为阻断错误 |
+| `requireReviewStamp` / `requireVerifiedTest` | `boolean` (`false` / `false`) | 设为 `true` 时，`aegis check` 强制要求 `.aegis-stamp` 与 `.aegis-verify.json` 均匹配当前 Diff |
+| `architecture.enabled` / `ignoreTests` / `enforceModuleIsolation` / `detectCycles` | `boolean` (默认全 `true`) | 开关整洁架构向内依赖守卫、测试文件豁免、跨模块隔离与跨文件循环依赖检测 |
+| `architecture.layers` | `{ domain, ports, usecase, outer, queryBypass, compositionRoots }` | 支持自定义各层目录名映射（纯前端仓由 `aegis init` 自动裁剪移除） |
+| `architecture.moduleRoots` / `forbiddenTechPackages` | `string[]` | 自定义业务模块根目录名（默认 `modules` / `domains`）与禁止侵入内核的技术框架前缀列表 |
+| `pairedSync` | `Array<{ whenModified, requireNoticeOrUpdated, strict }>` | 契约同步约束：改 A（如后端路由/权限）未同步改 B（如契约/前端封装）时阻断或告警 |
+| `learnedForbidPatterns` | `Array<{ id, domain, title, reason, pattern }>` | 由 `aegis learn` 自动写入，供 `PreToolUse` 与 `aegis check` 执行 `0-Token` 物理拦截 |
+
+<details>
+<summary>展开查看完整 <code>.guardrails.json</code> 模板与 Node.js (ESM) 编程接口 + 环境变量控制表</summary>
+
+```json
+{
+  "projectScope": "fullstack",
+  "frozenPaths": ["legacy/", "third_party/", "test-reports/"],
+  "globalShellPaths": ["web/src/App.tsx", "web/src/index.css"],
+  "forbidCopyPatterns": ["_copy.", "_bak.", "_old.", "2.py"],
+  "monolithLineThreshold": 1500,
+  "monolithMaxNetGrowth": 30,
+  "strictDependencyGate": false,
+  "requireReviewStamp": false,
+  "requireVerifiedTest": false,
+  "architecture": {
+    "enabled": true,
+    "ignoreTests": true,
+    "enforceModuleIsolation": true,
+    "detectCycles": true,
+    "layers": {
+      "domain": ["domain", "entities"],
+      "ports": ["port", "ports"],
+      "usecase": ["usecase", "usecases", "application"],
+      "outer": ["infra", "infrastructure", "adapter", "adapters", "dao", "handler", "handlers", "controller", "controllers", "router", "routes", "delivery", "transport"],
+      "queryBypass": ["query", "queries", "readmodel", "read_model"],
+      "compositionRoots": ["cmd", "di", "bootstrap"]
+    }
+  },
+  "pairedSync": [
+    { "whenModified": "server/routes.go", "requireNoticeOrUpdated": "docs/api-contract.md", "strict": true }
+  ],
+  "forbidCodePatterns": ["username\\s*===\\s*['\"]admin['\"]"]
+}
+```
+
+**环境变量控制（供 Subagent / Swarm / CI 调度）：**
+
+| 环境变量 | 效果 |
+| :--- | :--- |
+| `AEGIS_HOME` | 覆盖全局经验与运行目录基路径（默认 `os.homedir()`） |
+| `AEGIS_READONLY=1` | 强制将 `PreToolUse` 锁定为物理只读模式（拦截一切编辑与变更工作区命令） |
+| `AEGIS_ALLOWED_PATHS` / `AEGIS_FORBIDDEN_PATHS` / `AEGIS_TASK_NAME` | 仅限进程作用域的白名单收窄（与文件锁取交集，绝不允许越权放宽） |
+| `AEGIS_SUBAGENT_LOCK=1` | 禁止子代理私自运行 `aegis task lock/unlock` 或修改 `.guardrails.json` / 钩子配置 |
+
+**Node.js (ESM) 编程接口：**
+```js
+import {
+  evaluatePreToolHook,
+  runGuardrailsCheck,
+  validateCommitMessage,
+  scanArchitectureContent,
+  detectCircularDependencies,
+  saveBaseline,
+  shrinkBaseline,
+  redactSecrets,
+  lockTaskScope,
+  recordTaskVerification,
+  writeReviewStamp,
+} from 'aegis-guard';
+```
+
+</details>
+
+---
+
+## 七、同类开源方案横向对比
+
+### 为什么不做成重型 MCP Server，而采用「零依赖 Node.js CLI + 原生多端薄壳」？
+1. **`0` Token 底座税**：MCP 工具每轮对话都要挂载冗长 JSON Schema；而且许多只读审查子代理（`inheritMcp: false`）与 `/swarm` 工人**压根不挂载外部 MCP**。本地 CLI 只在写前钩子或显式触发时毫秒跑完，平常对话 `0` 上下文占用。
+2. **一处源码，全平台无差别**：Antigravity、Claude Code、Codex CLI、Cursor 终端、Git `pre-commit` 与 GitHub Actions CI 调用的是同一套引擎。
+
+| 能力维度 | 纯 `AGENTS.md` / `CLAUDE.md` | 单宿主 Claude Hook 脚本 | `dependency-cruiser` / `tach` | `gitleaks` + `lefthook` | **Aegis（神盾）** |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **写盘前 `<5ms` 拦错 (`PreToolUse`)** | ✕（长对话必忘） | ✓（仅 1 个宿主） | ✕（仅事后扫描） | ✕（仅提交时） | **✓ Antigravity + Claude + Codex** |
+| **抗软链 / Shell `>` / 护栏自改防作弊** | ✕ | 多半缺失 | ✕ | ✕ | **✓ 全链路穿透镜检查** |
+| **跨语言整洁架构 + 别名 + 环路 + `query/` 豁免** | ✕ | ✕ | ✓（各自单语言） | ✕ | **✓ Go/TS/Py 零依赖内置** |
+| **老项目 `Baseline` 债务缩减棘轮** | ✕ | ✕ | ✓ | ✕ | **✓ `.aegis/baseline.json`** |
+| **12 类密钥防回显脱敏 (`REDACTED`)** | ✕ | 少见（常泄漏原文） | ✕ | ✓（需配过滤避免假 Key 误报） | **✓ 内置防占位符误报 + 全脱敏** |
+| **任务动态锁 + 实测绑定 + 写审印章** | ✕ | ✕ | ✕ | ✕ | **✓ `task lock/verify` + SHA-256 印章** |
+| **运行时外部依赖与安全外联** | 0 依赖 | 维护脆弱 | 各自独立生态依赖 | 二进制工具 | **✓ 0 `npm` 依赖 · OS 内核断网笼** |
+
+---
+
+## 八、常见问题与工程边界（FAQ）
+
+### 1. 会不会冲突或拖慢现有的 `agy-fast`、`tokless` 或状态栏 HUD 插件？
+不会，且专门做过共存与减负适配：
+- `aegis` **主动识别 `agy-fast` 的 `mcp_agy-fast_fast_apply_edits` 与 `mcp_agy-fast_fast_run_checks` 批量参数**，单次检验耗时尚且 `< 5 ms`；
+- 在读写全局 `~/.claude/settings.json` 与 `~/.codex/hooks.json` 时按数组条目精确增量合并/清理，**绝不覆盖你原有的状态栏、HUD 或 `tokless` 配置**。
+
+### 2. 遇到极少数确实需要豁免特例（如单元测试假 Key、`nolint` 或临时透传）怎么办？
+Aegis 提供**“可审计的合规逃生舱”**，绝不允许无理由静默关闭整套护栏：
+- Linter / `ts-ignore` / `: any` / `nolint` 豁免：在同一行附上明确理由即可放行——例如 `// eslint-disable-next-line ... reason: 第三方库无类型声明` 或 `// nolint:errcheck 原因: 连接已显式关闭`；
+- 密钥测试夹具豁免：含 `EXAMPLE` / `DUMMY` / `localhost` 的常见假值自动放行；确需固定语法检测串时加 `// aegis:allow-secret reason: 单元测试样例`。
+
+### 3. 我的项目不是标准的 `domain / ports / usecase` 命名，能改吗？
+可以。直接在仓库 `.guardrails.json` 的 `architecture.layers` 里配置你项目的真实目录名（比如 `"domain": ["core", "model"]`、`"outer": ["adapters", "gateways", "controllers"]`），`arch-guard` 会无缝按你的项目目录约定生效；如果是非分层平铺小工具脚本（`unclassified`），不会产生任何架构误报。
+
+### 4. `aegis` 与其他开源工具的天然能力边界在哪（它**解决不了**什么）？
+工具（Harness）永远无法替代人的业务决策，以下 3 件事仍需要由架构师与研发同学拍板：
+1. **业务规则本身的真伪**：工具能物理保证 `domain/` 一行数据库代码都没有，但判断不了你的促销公式或退款状态机在商业上是否算对了；
+2. **存量 3,000 行超级文件的自动拆骨**：`aegis` 能用 `+30` 行净增封顶配合 `baseline` 阻止老屎山继续膨胀，但安全拆成整洁架构仍需人定出手术路线；
+3. **复杂跨文件异步回调链的深层语义**：超出单文件作用域的“跨 4 层包装函数隐式在事务里发 HTTP”，仍需第 4 道防线只读 `code-auditor` 顺着调用链追查拦截。
+
+### 5. 如果本机没有装 `gitleaks` / `ast-grep` / `squawk` / `ruff`，`aegis` 还能用吗？
+**完全可用。** 全部核心防线（`PreToolUse`、`arch-guard`、`task-scope`、`secret-guard`、`baseline`、`commit-check`、`verify-guardrails`、`review-pack`、`learn`）均 100% 零外部依赖原生内置；上述开源 CLI 仅作为锦上添花的可选增强（检测到存在时才套进断网笼调用，未安装会自动平滑跳过）。
+
+---
+
+## 九、安全边界、仓库源码解剖与开源协议
+
+<details>
+<summary>点击展开完整仓库源码清单与 2 分钟本地离线独立审计命令</summary>
+
+```text
+aegis/
+├── bin/aegis.mjs                      # 【CLI 总调度】check / check-commit / task / baseline / review / learn / init / doctor
+├── core/                              # 【零依赖核心引擎】纯 Node.js >= 20 标准库，0 第三方依赖，0 内部环路
+│   ├── hook-router.mjs                #   ├── [事中硬拦] 三端协议自适应 + 护栏自保护 + 软链穿透 + Shell旁路 + Git分词
+│   ├── arch-guard.mjs                 #   ├── [向内依赖] 整洁架构 + tsconfig/go.mod 别名穿透 + DFS 循环依赖检测
+│   ├── task-scope.mjs                 #   ├── [任务范围] 动态 allowed_paths 物理锁 + Diff 绑定实测凭据 (.git/.aegis-verify.json)
+│   ├── secret-guard.mjs               #   ├── [脱敏防漏] 12 类凭据与带密码 URI 扫描、反占位符误报与全程 REDACTED 脱敏
+│   ├── baseline.mjs                   #   ├── [存量棘轮] 历史债务基线 (.aegis/baseline.json)：老债豁免、只准 shrink 缩减
+│   ├── commit-check.mjs               #   ├── [提交校验] Conventional Commits、反水词与重构/修复混提检测 + Shell 分词器
+│   ├── config.mjs                     #   ├── [配置合并] 全局 ~/.aegis/custom/ 与仓库 .guardrails.json 统一加载与兼容清理
+│   ├── git-utils.mjs                  #   ├── [Git 基元] Diff SHA-256 哈希与 Worktree .git 目录安全解析
+│   ├── verify-guardrails.mjs          #   ├── [分端门禁] 锁文件豁免 + 边界/架构/循环/脱敏密钥/防提示词注入 + 基线过滤
+│   ├── offline-runner.mjs             #   ├── [物理断网] 注入防遥测变量 + macOS sandbox-exec / Linux unshare -rn 网络封锁
+│   ├── review-pack.mjs                #   ├── [审查印章] 生成防注入审查包 + 签发/校验 SHA-256 印章 (.git/.aegis-stamp)
+│   ├── learn.mjs                      #   ├── [自进化库] 项目与个人全局双层沉淀（软经验转 0-Token 物理拦截）
+│   ├── init-project.mjs               #   ├── [分端接入] 自动嗅探 backend/frontend/fullstack，生成适配卡与隔离子目录卡
+│   ├── install-global.mjs             #   ├── [全局挂载] 无损备份宿主配置并安全卸载（永久保留 ~/.aegis/custom/）
+│   └── doctor.mjs                     #   └── [安全巡检] 只读检查三端挂载、12 类密钥脱敏风险与断网沙盒就绪度
+├── templates/                         # 【跨项目标准库】
+│   ├── ENGINEERING_STANDARD.md        #   ├── 完整《全栈研发、多端协同、分级验收与独立 AI 审查通用规范》手册
+│   ├── GLOBAL_AGENTS.md               #   ├── 6 段式精简全局指令（接单拆单 / 通用 / 后端 / 前端 / 协同 / 工作流）
+│   ├── standards/                     #   ├── 六件套标准包（拆单 / 后端 / 前端 / 协同 / 工作流提交 / 自进化沉淀）
+│   └── PROJECT_AGENTS*.tpl.md         #   └── 分端根适配卡、子目录隔离卡、AST 规则、guardrails 与 lefthook 模板
+├── assets/                            # 【离线视觉资产】本地 SVG Logo、徽章、对比图与系统架构全景图
+├── plugin.json & hooks.json           # 【原生插件壳】Antigravity 开箱挂载描述
+├── rules/ & agents/ & skills/         # 【原生插件资产】全局规则、code-auditor 审查官及三大技能
+└── test/aegis.test.mjs                # 【全链路自测】15 组集成与对抗性绕过测试套件
+```
+
+**2 分钟本地自测与离线审计：**
+```bash
+npm test                                               # 跑通 15 组单元、对抗绕过与架构测试
+node ./bin/aegis.mjs check --all --no-external         # Dogfood 自我门禁巡检
+node ./bin/aegis.mjs doctor                            # 只读宿主机状态与脱敏扫描
+npm pack --dry-run                                     # 核验零运行时依赖打包产物
+```
+
+</details>
+
+- **零外联承诺**：`aegis` 代码库中不含任何 `http` / `https` / `fetch` 客户端请求、遥测、统计或自动更新联网代码；外部可选 CLI 全部强制启用防遥测环境变量并运行在 `sandbox-exec` / `unshare -rn` 物理断网沙盒中。
 
 ## License
 
-[MIT](./LICENSE)
+[MIT](./LICENSE) · 欢迎阅读 [CONTRIBUTING.md](./CONTRIBUTING.md) 与 [SECURITY.md](./SECURITY.md) 参与共建。
