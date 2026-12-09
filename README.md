@@ -21,7 +21,7 @@
 
 <br />
 
-**`aegis`** 是一套面向真实生产仓库的 **AI 编程工程级 Harness（护栏、铁轨与写审隔离流水线）**。它将 **多协议 `PreToolUse` 写前防火墙 + 跨语言整洁架构向内依赖守卫 + 动态任务白名单锁 + 12 类脱敏密钥门禁 + 物理只读审查官（`code-auditor`）+ 双层 `0-Token` 自进化经验库** 全部收敛为 **纯 Node.js（`>= 20`）标准库实现**——无需 `npm install`、**`0` 第三方依赖**、**`0` MCP Schema 上下文底座税**，且默认 **`100%` 本地离线运行**。
+**`aegis`** 是一套面向真实生产仓库的 **AI 编程工程级 Harness（护栏、铁轨与写审隔离流水线）**。它将 **多协议 `PreToolUse` 写前防火墙 + 跨语言整洁架构向内依赖守卫 + 动态任务白名单锁 + 12 类脱敏密钥门禁 + 物理只读审查官（`code-auditor`）+ 双层 `0-Token` 自进化经验库** 全部收敛为 **纯 Node.js（`>= 20`）标准库实现**——`aegis` **自身运行时 `0` 第三方 `npm` 依赖、`0` MCP Schema 上下文底座税、默认 `100%` 本地离线运行**（不影响你的业务项目正常使用各类开源 SDK 与第三方辅助库）。
 
 | 写前硬拦截延迟 | 运行依赖与上下文底座税 | 凭据脱敏与架构守卫 | 多宿主与团队 CI 覆盖 |
 | :---: | :---: | :---: | :---: |
@@ -198,14 +198,20 @@ $ aegis task unlock
 
 贯彻**“业务在里面、技术在外面、外面服从里面；依赖箭头只往里指；程序入口一处决定；纯查询不硬塞分层”**架构铁律：
 
-| 识别分层 | 默认匹配目录 / 文件模式 | `rank` | 允许依赖 | 物理禁止依赖（违规当场红牌拦截） |
+| 识别分层 | 默认匹配目录 / 文件模式 | `rank` | 允许依赖（开源辅助库 / SDK 口径） | 仅限制跨层直连（防技术基础设施污染内核） |
 | :--- | :--- | :---: | :--- | :--- |
-| **领域层 `Domain`** | `domain/`、`entities/` | `0` | 仅语言标准库与同域纯逻辑 | **0 DB/ORM、0 Web 框架、0 云 SDK、0 环境变量读取、0 `ports/usecase/outer`** |
-| **端口层 `Ports`** | `port/`、`ports/` | `1` | `domain` | `usecase`、`outer`（`infra/adapter/dao/handler/repository`）、ORM/框架/环境变量 |
-| **用例层 `UseCase`** | `usecase/`、`usecases/`、`application/` | `2` | `domain`、`ports` | `outer`（`infra/adapter/dao/handler/repository`）、ORM/框架/环境变量、其他模块私有目录 |
-| **外层技术 `Outer`** | `infra/`、`adapter/`、`dao/`、`handler/`、`controller/`、`router/` | `3` | `domain`、`ports`、`usecase`、外部框架与驱动 | 跨业务模块私自 `import` 另一模块的 `infra/dao/repository/model` |
-| **纯查询 `Query`（豁免）** | `query/`、`queries/`、`readmodel/`、`*_query.*`、`*.query.*` | `98` | 可直接依赖读库/ORM | **务实 CQRS 豁免：不逼 AI 给简单列表查询硬写三层透传样板代码** |
-| **程序入口 `Composition`** | `cmd/`、`di/`、`bootstrap/`、`main.*`、`wire.go`、`app.module.ts` | `99` | 全层与全部技术实现 | 放行——唯一负责选择与注入外层实现的位置 |
+| **领域层 `Domain`** | `domain/`、`entities/` | `0` | 语言标准库、同域代码 + **纯内存开源辅助库（如 `uuid` / `decimal` / `zod` / `dayjs` / `lodash` / `pydantic`）** | **禁止在本层直连** DB/ORM、Web 框架、带网络 I/O 的云 SDK、环境变量或反向引用 `ports/usecase/outer` |
+| **端口层 `Ports`** | `port/`、`ports/` | `1` | `domain` + 纯内存开源辅助库 / 类型库 | **禁止直连** `usecase`、`outer`（`infra/adapter/dao/handler`）及带 I/O 的 ORM/框架/云 SDK |
+| **用例层 `UseCase`** | `usecase/`、`usecases/`、`application/` | `2` | `domain`、`ports` + 纯内存开源辅助库 | **禁止绕过 `ports` 直连** `outer` 实现、带 I/O 的 ORM/框架/云 SDK 或其他模块私有目录 |
+| **外层技术 `Outer`** | `infra/`、`adapter/`、`dao/`、`handler/`、`controller/`、`router/` | `3` | **`100%` 正常使用各类开源云 SDK（OSS/S3/短信/支付/LLM）、ORM（GORM/Prisma）、Redis、HTTP 客户端与 Web 框架** + 内层 | 仅禁止跨业务模块私自穿透另一模块的私有 `infra/dao/repository/model` |
+| **纯查询 `Query`（豁免）** | `query/`、`queries/`、`readmodel/`、`*_query.*`、`*.query.*` | `98` | **`100%` 可直接调用读库 ORM / SQL / 查询辅助库** | **务实 CQRS 豁免：不逼 AI 给列表/报表纯查询硬套三层透传样板代码** |
+| **程序入口 `Composition`** | `cmd/`、`di/`、`bootstrap/`、`main.*`、`wire.go`、`app.module.ts` | `99` | 全层代码 + 全部外部开源 SDK / 框架 / 配置初始化 | 放行——唯一负责选择与注入外层实现的位置 |
+
+> [!IMPORTANT]
+> **防误解说明：Aegis 绝不禁止项目使用开源 SDK 与第三方辅助库！它管的是「放对分层位置」与「防 AI 偷装幻觉包」：**
+> 1. **纯计算 / 校验 / 工具类开源库（无网络与 DB I/O，如 `uuid`、`decimal`、`zod`、`dayjs`、`lodash`、`pydantic`）**：**全层（含 `domain/`）`100%` 自由使用，零拦截**；
+> 2. **云厂商与外部 I/O 类开源 SDK（OSS/S3、支付、短信、LLM、ORM、Axios/Redis）**：**外层 `infra/`、`adapter/`、`handler/`、`cmd/` 与纯查询 `query/` 100% 正常自由调用**；仅拦截 AI 偷懒把带 I/O 的重型 SDK 直接塞进 `domain/ports/usecase` 污染核心业务规则（确需兼容老代码时，同行附 `// reason: 历史兼容` 即可豁免）；
+> 3. **装包提醒与开发期断网沙盒**：改 `package.json` / `go.mod` 新增三方包时只触发 `[WARN]` 提醒人工过目（防 AI 编造“幻觉包名”投毒）；系统断网沙盒仅包裹 `aegis check` 临时调度的扫描 CLI，**绝不限制你的业务服务联网或调用云 API**。
 
 - **路径别名穿透**：自动读取项目根 `tsconfig.json` / `jsconfig.json`（原生支持带注释与尾逗号 JSONC）的 `compilerOptions.paths`（如 `@db/client` -> `src/infra/db/client`）及 `go.mod` 模块前缀（`module example.com/app`），杜绝用别名掩盖跨层引用。
 - **三色 DFS 循环依赖拦截**：在变动文件邻域内解析相对路径、别名与 Go 包导入，实时发现并阻断 `a.ts -> b.ts -> a.ts` 与跨包引用环（支持 Go / TS / JS / Python）。
@@ -464,7 +470,12 @@ Aegis 提供**“可审计的合规逃生舱”**，绝不允许无理由静默�
 2. **存量 3,000 行超级文件的自动拆骨**：`aegis` 能用 `+30` 行净增封顶配合 `baseline` 阻止老屎山继续膨胀，但安全拆成整洁架构仍需人定出手术路线；
 3. **复杂跨文件异步回调链的深层语义**：超出单文件作用域的“跨 4 层包装函数隐式在事务里发 HTTP”，仍需第 4 道防线只读 `code-auditor` 顺着调用链追查拦截。
 
-### 5. 如果本机没有装 `gitleaks` / `ast-grep` / `squawk` / `ruff`，`aegis` 还能用吗？
+### 5. 项目里正常要用阿里云 / AWS SDK、`axios`、`lodash`、`zod`、`decimal` 等开源库，会被误杀吗？
+**完全不会。** Aegis 区分两类库：
+- **纯内存计算 / 工具库**（`uuid`、`decimal`、`zod`、`dayjs`、`lodash`、`pydantic`）：哪怕在最核心的 `domain/` 里也可以直接 `import`，100% 放行；
+- **带网络 / 数据库 I/O 的云 SDK 与框架**（OSS/S3、支付/短信/LLM SDK、GORM/Prisma、Redis、Axios、Gin/FastAPI）：在外层 `infra/`、`adapter/`、`handler/`、`cmd/` 以及纯查询 `query/` 中 100% 正常使用；Aegis 只防止它们直接倒灌进 `domain/ports/usecase`（且支持同行加 `// reason: ...` 豁免）。
+
+### 6. 如果本机没有装 `gitleaks` / `ast-grep` / `squawk` / `ruff`，`aegis` 还能用吗？
 **完全可用。** 全部核心防线（`PreToolUse`、`arch-guard`、`task-scope`、`secret-guard`、`baseline`、`commit-check`、`verify-guardrails`、`review-pack`、`learn`）均 100% 零外部依赖原生内置；上述开源 CLI 仅作为锦上添花的可选增强（检测到存在时才套进断网笼调用，未安装会自动平滑跳过）。
 
 ---

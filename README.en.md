@@ -21,7 +21,7 @@
 
 <br />
 
-**`aegis`** is a production-grade **AI Coding Engineering Harness** that unifies **multi-protocol `PreToolUse` pre-write firewalls + Clean Architecture inward-dependency enforcement + dynamic task allowlists + 12-rule redacted secret scanning + a physically read-only `code-auditor` + a dual-layer `0-Token` self-evolution store** into pure Node.js (`>= 20`) standard library modules—**zero `npm` dependencies, zero MCP schema token tax, and 100% offline execution**.
+**`aegis`** is a production-grade **AI Coding Engineering Harness** that unifies **multi-protocol `PreToolUse` pre-write firewalls + Clean Architecture inward-dependency enforcement + dynamic task allowlists + 12-rule redacted secret scanning + a physically read-only `code-auditor` + a dual-layer `0-Token` self-evolution store** into pure Node.js (`>= 20`) standard library modules—**`aegis` itself has zero `npm` runtime dependencies, zero MCP schema token tax, and runs 100% offline** (while never stopping your application from using open-source helper libraries or cloud SDKs).
 
 | Pre-Write Block Latency | Runtime Deps & Schema Tax | Secrets & Debt Ratchet | Multi-Host & Git/CI Support |
 | :---: | :---: | :---: | :---: |
@@ -185,14 +185,20 @@ Evaluates tool payloads from Antigravity (`edit_file`, `write_file`, `mcp_agy-fa
 
 ### 3.2 Clean Architecture Inward-Dependency Guard & Debt Ratchet ([arch-guard.mjs](./core/arch-guard.mjs) + [baseline.mjs](./core/baseline.mjs))
 
-| Layer Classification | Default Path Patterns | `rank` | Allowed Targets | Hard-Blocked Dependencies |
+| Layer Classification | Default Path Patterns | `rank` | Allowed Dependencies (Helpers &amp; SDKs) | Blocked Direct Couplings (Layer Hygiene Only) |
 | :--- | :--- | :---: | :--- | :--- |
-| **`Domain`** | `domain/`, `entities/` | `0` | Stdlib & same-domain pure logic | **0 ORM/DB, 0 Web frameworks, 0 cloud SDKs, 0 env reads, 0 outer/ports/usecase** |
-| **`Ports`** | `port/`, `ports/` | `1` | `domain` | `usecase`, `outer`, `repository/`, ORM/frameworks/env reads |
-| **`UseCase`** | `usecase/`, `usecases/`, `application/` | `2` | `domain`, `ports` | `outer`, `repository/`, ORM/frameworks/env reads, sibling module internals |
-| **`Outer`** | `infra/`, `adapter/`, `dao/`, `handler/`, `controller/`, `router/` | `3` | Inner layers & external drivers | Reaching into another module's private `infra/dao/repository/model` |
-| **`Query` (Bypass)** | `query/`, `queries/`, `readmodel/`, `*_query.*`, `*.query.*` | `98` | Direct read ORM/SQL allowed | **Pragmatic CQRS bypass: no forced 3-layer boilerplate for pure reads** |
-| **`CompositionRoot`** | `cmd/`, `di/`, `bootstrap/`, `main.*`, `wire.go`, `app.module.ts` | `99` | Wires concrete implementations | Exempt—single entrypoint deciding concrete adapters |
+| **`Domain`** | `domain/`, `entities/` | `0` | Stdlib, same-domain code + **pure utility libs (`uuid`, `decimal`, `zod`, `dayjs`, `lodash`, `pydantic`)** | **Direct imports in this layer** of DB/ORM drivers, Web frameworks, I/O cloud SDKs, env reads, or `ports/usecase/outer` |
+| **`Ports`** | `port/`, `ports/` | `1` | `domain` + pure utility / type libs | `usecase`, `outer` (`infra/adapter/dao/handler`), and I/O ORMs/frameworks/cloud SDKs |
+| **`UseCase`** | `usecase/`, `usecases/`, `application/` | `2` | `domain`, `ports` + pure utility libs | Bypassing `ports` into `outer`, I/O ORMs/frameworks/cloud SDKs, or sibling module internals |
+| **`Outer`** | `infra/`, `adapter/`, `dao/`, `handler/`, `controller/`, `router/` | `3` | **100% free to use cloud SDKs (OSS/S3/SMS/Payment/LLM), ORMs, Redis, HTTP clients &amp; Web frameworks** + inner layers | Reaching directly into another module's private `infra/dao/repository/model` |
+| **`Query` (Bypass)** | `query/`, `queries/`, `readmodel/`, `*_query.*`, `*.query.*` | `98` | **100% free to call read ORMs / SQL / query helpers** | **Pragmatic CQRS bypass: no forced 3-layer boilerplate for pure reads** |
+| **`CompositionRoot`** | `cmd/`, `di/`, `bootstrap/`, `main.*`, `wire.go`, `app.module.ts` | `99` | All layers + all external SDKs / frameworks / env wiring | Exempt—single entrypoint deciding concrete adapters |
+
+> [!IMPORTANT]
+> **Clarification: Aegis NEVER bans open-source SDKs or utility libraries! It enforces *where* I/O SDKs live and prevents unapproved AI hallucinated installs:**
+> 1. **Pure in-memory utility libraries (`uuid`, `decimal`, `zod`, `dayjs`, `lodash`, `pydantic`)**: **100% allowed across ALL layers including `domain/`**—never blocked.
+> 2. **Cloud &amp; I/O SDKs (OSS/S3, payments, SMS, LLM, ORMs, Axios/Redis)**: **100% allowed in outer `infra/`, `adapter/`, `handler/`, `cmd/`, and `query/`**—only blocked from leaking directly into `domain/ports/usecase` (and even edge cases allow inline `// reason: ...` exemptions).
+> 3. **Warnings &amp; offline sandbox**: Adding dependencies in `package.json`/`go.mod` only triggers a human-review `[WARN]` (to catch slopsquatting), and the kernel offline cage only wraps optional local code-scanner CLIs during `aegis check`—never your runtime app.
 
 - **Alias & Multi-Line Import Resolution**: Parses `tsconfig.json` / `jsconfig.json` (JSONC) `paths` (`@db/*`) and `go.mod` module prefixes, handles multi-line Go `import (...)` diffs accurately, runs 3-color DFS circular dependency detection (`detectCircularDependencies`), and supports incremental brownfield onboarding via `.aegis/baseline.json` (`--save` / `--shrink`).
 
@@ -324,7 +330,9 @@ aegis learn promote L-xxxxxxxx             # Promote to ~/.aegis/custom/ across 
    Append an explicit `reason:` (or `原因:`) comment on that line (e.g., `// nolint:errcheck reason: closed cleanly` or `// aegis:allow-secret reason: unit test mock`). Unexplained suppressions remain blocked.
 3. **Can I customize layer folder names if my repo doesn't use `domain/ports/usecase`?**
    Yes—override `architecture.layers` in `.guardrails.json`. Unlayered utility repos (`unclassified`) trigger zero false positives.
-4. **What can a Harness like `aegis` NOT replace?**
+4. **Will `aegis` block cloud SDKs (`@aws-sdk/client-s3`, Aliyun OSS) or utility packages (`zod`, `lodash`, `decimal`, `dayjs`)?**
+   No—pure in-memory utility libraries are 100% allowed in all layers including `domain/`, and I/O or cloud SDKs are 100% allowed in outer `infra/`, `adapter/`, `handler/`, `cmd/`, and `query/` layers. Aegis only stops I/O SDKs from leaking directly into inner `domain/ports/usecase` files.
+5. **What can a Harness like `aegis` NOT replace?**
    Business correctness (e.g., refund formulas), architectural trade-offs, and automated refactoring of pre-existing 3,000-line spaghetti files (though `+30` caps + `baseline` stop further bloat).
 
 ---

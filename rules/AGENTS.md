@@ -14,7 +14,7 @@
 3. **防作弊与零外联**：未经用户批准严禁新增第三方依赖；严禁提交未附带 `reason:` / `原因:` 的 `//nolint` / `@ts-ignore` / `eslint-disable`；严禁使用 `--no-verify`、`LEFTHOOK=0` 或 `@latest` 远程动态包。
 
 ## 2. 后端专项开发硬红线（仅后端 / DB 变更适用）
-1. **整洁架构向内依赖（业务在内、技术在外面）**：`domain / ports / usecase` 内核严禁反向 `import` ORM、Web 框架、环境变量或跨模块私有模型，实现只在程序入口（Composition Root）注入；**无业务规则的纯查询（`query/`）豁免硬塞三层**。
+1. **整洁架构向内依赖（业务在内、技术在外面）**：`domain / ports / usecase` 内核严禁反向 `import` 带外部 I/O 的 ORM、Web 框架、云 SDK、环境变量或跨模块私有模型（**纯内存开源辅助库如 `uuid`/`decimal`/`zod` 全层可用；云 SDK/ORM 放外层 `infra/adapter`，只在程序入口注入**）；**无业务规则的纯查询（`query/`）豁免硬塞三层**。
 2. **SQL 四禁与双向幂等迁移**：迁移中严禁新增 `TRIGGER`、`FUNCTION / PROCEDURE`、`LOCK TABLE` 及高频表外键；新增 `.sql` 必须同次注册进迁移清单且空库/存量库双向幂等。
 3. **短事务净空与显式锁/零值**：写事务必须带短超时与瞬态锁退避，闭包内严禁 HTTP / LLM / 存储 I/O 或 `O(N^2)` 循环；批量锁按主键升序；禁跨状态 `OR` 破坏 `SKIP LOCKED`；ORM 写非零默认值的零值（`false`/`0`）必须显式指定列。
 4. **限流、熔断与租户安全**：仅最外层队列维护重试；遇 `401 / 403 / 400` 强制 `0` 重试熔断；等待前置异步任务时释放重槽位；写权限下沉 `usecase / Service` 且 `Fail-Closed`；存储端点强制 `https://`；严禁吞错/跳过执行却返 `200`。
