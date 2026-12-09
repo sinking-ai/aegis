@@ -168,7 +168,7 @@ $ aegis task unlock
 
 ---
 
-## 3. Deep Dive: Six Core Subsystems
+## 3. Deep Dive: Seven Core Subsystems
 
 <p align="center">
   <img src="./assets/architecture-en.svg" alt="Aegis 4-Layer Physical Harness & Self-Evolution Architecture" width="100%" />
@@ -221,6 +221,14 @@ Evaluates tool payloads from Antigravity (`edit_file`, `write_file`, `mcp_agy-fa
 ### 3.6 Dual-Layer 0-Token Self-Evolution & Bundled Skills ([core/learn.mjs](./core/learn.mjs) + `skills/`)
 
 Bundled skills (`task-breakdown`, `code-review`, `aegis-learn`) plus `aegis learn` compile team conventions into `.aegis/` (repo-shared) or `~/.aegis/custom/` (personal cross-project, preserved across reinstall/uninstall) as zero-Token `PreToolUse` and diff blocks.
+
+### 3.7 Lifecycle Anti-Amnesia Hooks & Cross-Window Handoff ([session-memory.mjs](./core/session-memory.mjs))
+
+Stops context drift across **fresh windows**, **pre-existing legacy conversations**, **post-`/compact` amnesia**, and **unverified early stops**:
+- **`SessionStart` Startup Capsule (`<= 1.5 KB`)**: Injects filled-in canonical components & `L1` commands from `AGENTS.md` (skipping `<todo>` placeholders), `.guardrails.json` boundaries, active `aegis task` locks, `.aegis-handoff` state, and top learned lessons right at Turn 0.
+- **Stateful `PreInvocation` / `UserPromptSubmit` Pulse**: Tracks per-conversation invocation/step state in `.git/.aegis-sessions/`. Leaves normal short turns untouched (**0 token overhead**, preserving prompt cache) while automatically firing when: (1) an uninitialized historical chat wakes up, (2) context compaction shrinks `initialNumSteps`, (3) `task lock` or `handoff` changes, or (4) every `12` invocations / `40` steps.
+- **Loop-Proof `Stop` Completion Gate**: Scans tracked and **untracked new files** on turn end; blocks delivery (`decision: "continue"` / `"block"`) if violations or missing `requireVerifiedTest` proof remain, while immediately allowing pure Q&A sessions, `continuationActive: true` / `stop_hook_active: true`, and `USER_CANCELED`.
+- **`aegis handoff` Capsule**: Saves redacted branch/dirty/lock/next-step state inside `.git/.aegis-handoff.*` (zero `git status` clutter, optional `--shared` `.aegis/HANDOFF.md`) for seamless window switches and `/compact` transitions.
 
 ---
 
@@ -280,12 +288,14 @@ aegis learn promote L-xxxxxxxx             # Promote to ~/.aegis/custom/ across 
 | `aegis uninstall-global` | `--dry-run`, `--home <dir>` | Cleanly remove global mounts while keeping `~/.aegis/custom/` |
 | `aegis init` | `--scope auto\|backend\|frontend\|fullstack`, `--force` | Scaffold scoped `AGENTS.md`, AST rules & portable git hooks |
 | `aegis task` | `lock --allow --forbid --name`, `status`, `unlock`, `verify -- <cmd>` | Dynamic allowlist locks & diff-bound test verification proof |
+| `aegis handoff` | `save [--summary --done --next --notes --shared]`, `show [--json]`, `clear` | Save/load/clear redacted cross-window progress capsules |
 | `aegis baseline` | `--save [--force]`, `--shrink`, `--check`, `--json` | Brownfield debt baseline ratchet (shrink-only) |
-| `aegis check` | `--staged` / `--all`, `--strict-stamp`, `--require-test`, `--no-external` | Full static, arch, cycle, redacted secret & offline scanner gate |
+| `aegis check` | `--staged` / `--all`, `--strict-stamp`, `--require-test`, `--no-external` | Full static, arch, cycle, redacted secret & offline scanner gate (`--all` scans untracked files) |
 | `aegis check-commit` | `--file <path>` / `--message <text>` | Validate `<type>(<scope>): <subject>`, anti-slop & `refactor+fix` split |
 | `aegis review` | `--packet`, `--stamp [--require-test]`, `--verify-stamp` | Build anti-injection packet & issue/verify SHA-256 review stamp |
 | `aegis learn` | `add [--forbid --pair --freeze]`, `list`, `promote <id>`, `remove <id>` | Project & global self-evolution registry |
-| `aegis doctor` | `--json`, `--home <dir>` | Audit mounts, 12-rule redacted secrets & kernel sandbox readiness |
+| `aegis hook` | `pre-tool-use`, `session-start`, `pre-invocation`, `user-prompt-submit`, `stop` | Multi-protocol stdin/stdout tool & lifecycle hook adapter |
+| `aegis doctor` | `--json`, `--home <dir>` | Audit mounts, lifecycle hooks, 12-rule redacted secrets & kernel sandbox |
 
 <details>
 <summary>Full <code>.guardrails.json</code> Schema, Environment Variables &amp; Node.js ESM API</summary>
@@ -299,10 +309,11 @@ aegis learn promote L-xxxxxxxx             # Promote to ~/.aegis/custom/ across 
 | `requireReviewStamp` / `requireVerifiedTest` | `false` / `false` | Require matching `.aegis-stamp` and `.aegis-verify.json` on `aegis check` |
 | `architecture` | `{ enabled: true, ignoreTests: true, enforceModuleIsolation: true, detectCycles: true, layers, moduleRoots, forbiddenTechPackages }` | Clean Architecture layer mapping, alias check & DFS cycle gate (omitted for pure frontend) |
 | `pairedSync` | `[]` | Enforce paired updates (e.g., routes + API contract docs) |
+| `lifecycle` | `{ sessionStart, pulseRefresher, stopGate, pulseEveryInvocations: 12, pulseEverySteps: 40, maxCapsuleBytes: 1500 }` | Configure startup capsule, drift/compaction re-anchoring, and completion `Stop` gate |
 
 **Environment Variables:** `AEGIS_HOME`, `AEGIS_READONLY=1`, `AEGIS_ALLOWED_PATHS`, `AEGIS_FORBIDDEN_PATHS`, `AEGIS_TASK_NAME`, `AEGIS_SUBAGENT_LOCK=1`.
 
-**ESM API:** `import { evaluatePreToolHook, runGuardrailsCheck, scanArchitectureContent, detectCircularDependencies, saveBaseline, shrinkBaseline, redactSecrets, lockTaskScope, recordTaskVerification, writeReviewStamp } from 'aegis-guard';`
+**ESM API:** `import { evaluatePreToolHook, evaluateSessionStartHook, evaluatePulseHook, evaluateStopHook, saveHandoff, runGuardrailsCheck, scanArchitectureContent, detectCircularDependencies, saveBaseline, shrinkBaseline, redactSecrets, lockTaskScope, recordTaskVerification, writeReviewStamp } from 'aegis-guard';`
 
 </details>
 
@@ -334,6 +345,8 @@ aegis learn promote L-xxxxxxxx             # Promote to ~/.aegis/custom/ across 
    No—pure in-memory utility libraries are 100% allowed in all layers including `domain/`, and I/O or cloud SDKs are 100% allowed in outer `infra/`, `adapter/`, `handler/`, `cmd/`, and `query/` layers. Aegis only stops I/O SDKs from leaking directly into inner `domain/ports/usecase` files.
 5. **What can a Harness like `aegis` NOT replace?**
    Business correctness (e.g., refund formulas), architectural trade-offs, and automated refactoring of pre-existing 3,000-line spaghetti files (though `+30` caps + `baseline` stop further bloat).
+6. **How does `aegis` stop AI amnesia across fresh windows, pre-existing legacy chats, and `/compact` summaries?**
+   Starting in `v1.3.0`, `SessionStart` injects a bounded `<= 1.5 KB` memory capsule at Turn 0; stateful `PreInvocation` / `UserPromptSubmit` wakes up uninitialized historical sessions on first contact and re-anchors on compaction, scope changes, or every `12` invocations (`40` steps) with zero overhead on normal turns; `Stop` blocks premature delivery if modified/untracked files still fail checks or lack required test proof; and `aegis handoff` preserves redacted progress snapshots across windows.
 
 ---
 
@@ -347,6 +360,7 @@ aegis/
 ├── bin/aegis.mjs                      # Unified zero-dep CLI entrypoint
 ├── core/                              # Pure Node.js >= 20 modules (0 external deps, 0 internal cycles)
 │   ├── hook-router.mjs                # Multi-protocol PreToolUse blocker + self-protection + symlink/shell defense
+│   ├── session-memory.mjs             # SessionStart wakeup + stateful drift pulse + Stop gate + handoff capsule
 │   ├── arch-guard.mjs                 # Clean Architecture guard + tsconfig/go.mod aliases + DFS cycle detection
 │   ├── task-scope.mjs                 # Dynamic allowed_paths lock & diff-bound test proof (.git/.aegis-verify.json)
 │   ├── secret-guard.mjs               # 12-rule redacted secret & DB-URI scanner (zero plaintext echo)
@@ -363,11 +377,13 @@ aegis/
 ├── templates/ & assets/               # Domain standards, adapters, local SVG badges, showcases & diagrams
 ├── plugin.json & hooks.json           # Native Antigravity plugin manifest & hook descriptor
 ├── rules/ & agents/ & skills/         # Global rules, physically read-only code-auditor & 3 skills
-└── test/aegis.test.mjs                # 15 end-to-end & adversarial bypass test suites
+└── test/                              # 18 end-to-end, anti-amnesia lifecycle & adversarial bypass test suites
+    ├── aegis.test.mjs                 # Core hook, arch, secret, baseline & bypass test suites (15)
+    └── session-memory.test.mjs        # SessionStart, drift pulse, Stop gate & handoff tests (3)
 ```
 
 ```bash
-npm test                                       # 15/15 unit & adversarial suites
+npm test                                       # 18/18 unit, lifecycle & adversarial suites
 node ./bin/aegis.mjs check --all --no-external # Dogfood static gate check
 node ./bin/aegis.mjs doctor                    # Host audit
 npm pack --dry-run                             # Verify zero-dep tarball contents

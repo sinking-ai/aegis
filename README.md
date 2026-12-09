@@ -178,7 +178,7 @@ $ aegis task unlock
 
 ---
 
-## 三、六大核心子系统深度拆解
+## 三、七大核心子系统深度拆解
 
 <p align="center">
   <img src="./assets/architecture-zh.svg" alt="Aegis 四道纵深防线与双层自进化系统架构图" width="100%" />
@@ -247,6 +247,15 @@ $ aegis task unlock
 | **`code-review` 技能** | [`skills/code-review/SKILL.md`](./skills/code-review/SKILL.md) | 提交前：工作流合规核对 ➔ `aegis task verify` + `check` ➔ 派发 `code-auditor` ➔ `--stamp` |
 | **`aegis-learn` 技能** | [`skills/aegis-learn/SKILL.md`](./skills/aegis-learn/SKILL.md) | 被用户纠偏或审查打回后：把口头教训编译为项目级或全局 `0-Token` 正则/配对/冻结拦截 |
 | **`code-auditor` 审查官** | [`agents/code-auditor.md`](./agents/code-auditor.md) | 跨项目物理只读审查 Subagent（自动按 `backend`/`frontend`/`fullstack` 与 `feat`/`fix`/`refactor` 分流） |
+
+### 3.7 全生命周期防失忆引擎与跨窗口交接胶囊（[session-memory.mjs](./core/session-memory.mjs)）
+
+专治 AI 在 **「新开窗口断片」**、**「历史老对话漏激活」**、**「长对话 `/compact` 压缩后丢规则」** 与 **「改完未验直接交差」** 四大失忆症：
+
+- **`SessionStart` 新窗口第 0 秒唤醒**：自动扫描当前仓库 `AGENTS.md`（自动过滤 `<填写...>` 未填占位符，提取真实唯一标准件与 `L1` 命令）、`.guardrails.json` 边界、激活中的 `aegis task` 锁单、`.aegis-handoff` 跨窗口断点以及 `.aegis/LESSONS.md` 高频踩坑（严格截断在 `<= 1.5 KB` UTF-8 预算内），作为高优先级系统上下文主动喂给模型。
+- **`PreInvocation` / `UserPromptSubmit` 低频脉冲重锚**：按 `conversationId` / `session_id` 在 `.git/.aegis-sessions/` 追踪步数——Turn 1 `SessionStart` 后绝不重复注入、常规短轮次保持 **0 注入**（保护 Prefix Cache 不碎）；仅在 **历史老对话首次发言**、**发生上下文压缩（`initialNumSteps` 回落或 `/compact`）**、**外部变更了任务锁/交接单** 或 **连续满 `>= 12` 轮（`>= 40` 步）** 时，脉冲重锚一段约 `850 B` 的迷你防忘提示。
+- **`Stop` 完工防漏检门禁**：模型准备停手交付时毫秒级校验工作区（含 **尚未 `git add` 的未跟踪新建文件**）：若本轮确实改过代码且存在红线违规或缺失 `requireVerifiedTest` 实测凭据，物理返回 `decision: "continue"`（Claude Code 返回 `"block"`）逼回循环补测修复；纯问答未改代码、`continuationActive: true` / `stop_hook_active: true` 或 `USER_CANCELED` 立即放行，绝不误伤、绝不死循环。
+- **`aegis handoff` 跨窗口进度胶囊**：运行 `aegis handoff save --summary "..." --done "..." --next "..."` 将分支、脏文件快照、任务锁、测试凭据与脱敏后（`****[REDACTED]`）的交接计划写入 `.git/.aegis-handoff.*`（零工作区 `git status` 污染；可选 `--shared` 同步写入 `.aegis/HANDOFF.md`），新窗口或压缩恢复后无缝衔接。
 
 ---
 
@@ -335,20 +344,22 @@ aegis learn list
 
 ## 六、CLI 命令全集、`.guardrails.json` 字典与编程接口
 
-### 6.1 十大 CLI 命令速查表
+### 6.1 十二大 CLI 命令速查表
 
 | 命令与子命令 | 关键参数 | 说明 |
 | :--- | :--- | :--- |
-| `aegis install-global` | `--dry-run` `--home <dir>` | 一键落地 `~/.aegis/` 并安全挂载 Antigravity、Claude Code、Codex CLI |
+| `aegis install-global` | `--dry-run` `--home <dir>` | 一键落地 `~/.aegis/` 并安全挂载 Antigravity、Claude Code、Codex CLI（含防失忆钩子） |
 | `aegis uninstall-global` | `--dry-run` `--home <dir>` | 干净撤回三端挂载，**永久保留 `~/.aegis/custom/`** |
 | `aegis init` | `--scope auto\|backend\|frontend\|fullstack` `--force` `--dry-run` | 自动嗅探并按端精准裁剪规则、`AGENTS.md`、AST 与 `.githooks/*` |
 | `aegis task` | `lock --allow --forbid --name` · `status` · `unlock` · `verify -- <cmd>` | 动态白名单写前锁 + `.git/.aegis-verify.json` Diff 绑定实测凭据 |
+| `aegis handoff` | `save [--summary --done --next --notes --shared]` · `show [--json]` · `clear` | 保存/查看/清理跨窗口与压缩恢复进度胶囊（自动脱敏密钥） |
 | `aegis baseline` | `--save [--force]` · `--shrink` · `--check` `--json` | 存量历史债务基线棘轮（只准缩减不准膨胀） |
-| `aegis check` | `--staged` / `--all` `--strict-warnings` `--strict-stamp` `--require-test` `--no-external` | 核心全端/架构/密钥/任务锁检查 + 内核断网调度外部 CLI |
+| `aegis check` | `--staged` / `--all` `--strict-warnings` `--strict-stamp` `--require-test` `--no-external` | 核心全端/架构/密钥/任务锁检查（`--all` 覆盖未跟踪新文件） |
 | `aegis check-commit` | `--file <path>` / `--message <text>` | `<type>(<scope>): <subject>` 格式 + 反水词 + `refactor+fix` 混提校验 |
 | `aegis review` | `--packet` · `--stamp [--require-test]` · `--verify-stamp` `--reviewer` | 打包只读审查上下文、签发/验证 Diff SHA-256 防篡改印章 |
 | `aegis learn` | `add [--forbid --pair --freeze --domain --project\|--global]` · `list` · `promote <id>` · `remove <id>` | 双层自进化经验库（自动防宽泛正则爆炸与防 `.aegis/` 自锁） |
-| `aegis doctor` | `--json` `--home <dir>` | 只读诊断三端挂载漂移、12 类密钥脱敏风险、沙盒与全局经验计数 |
+| `aegis hook` | `pre-tool-use` · `session-start` · `pre-invocation` · `user-prompt-submit` · `stop` | 多协议生命周期与工具拦截标准输入输出钩子适配器 |
+| `aegis doctor` | `--json` `--home <dir>` | 只读诊断三端挂载、生命周期防失忆钩子、12 类密钥脱敏风险与沙盒 |
 
 ### 6.2 `.guardrails.json` 全字段配置字典
 
@@ -365,6 +376,7 @@ aegis learn list
 | `architecture.moduleRoots` / `forbiddenTechPackages` | `string[]` | 自定义业务模块根目录名（默认 `modules` / `domains`）与禁止侵入内核的技术框架前缀列表 |
 | `pairedSync` | `Array<{ whenModified, requireNoticeOrUpdated, strict }>` | 契约同步约束：改 A（如后端路由/权限）未同步改 B（如契约/前端封装）时阻断或告警 |
 | `learnedForbidPatterns` | `Array<{ id, domain, title, reason, pattern }>` | 由 `aegis learn` 自动写入，供 `PreToolUse` 与 `aegis check` 执行 `0-Token` 物理拦截 |
+| `lifecycle` | `{ sessionStart, pulseRefresher, stopGate, pulseEveryInvocations, pulseEverySteps, maxCapsuleBytes }` | 控制新窗口注入、历史对话/压缩脉冲间隔（默认 `12` 轮 / `40` 步）与 `Stop` 完工门禁 |
 
 <details>
 <summary>展开查看完整 <code>.guardrails.json</code> 模板与 Node.js (ESM) 编程接口 + 环境变量控制表</summary>
@@ -397,7 +409,15 @@ aegis learn list
   "pairedSync": [
     { "whenModified": "server/routes.go", "requireNoticeOrUpdated": "docs/api-contract.md", "strict": true }
   ],
-  "forbidCodePatterns": ["username\\s*===\\s*['\"]admin['\"]"]
+  "forbidCodePatterns": ["username\\s*===\\s*['\"]admin['\"]"],
+  "lifecycle": {
+    "sessionStart": true,
+    "pulseRefresher": true,
+    "stopGate": true,
+    "pulseEveryInvocations": 12,
+    "pulseEverySteps": 40,
+    "maxCapsuleBytes": 1500
+  }
 }
 ```
 
@@ -414,6 +434,10 @@ aegis learn list
 ```js
 import {
   evaluatePreToolHook,
+  evaluateSessionStartHook,
+  evaluatePulseHook,
+  evaluateStopHook,
+  saveHandoff,
   runGuardrailsCheck,
   validateCommitMessage,
   scanArchitectureContent,
@@ -476,7 +500,10 @@ Aegis 提供**“可审计的合规逃生舱”**，绝不允许无理由静默�
 - **带网络 / 数据库 I/O 的云 SDK 与框架**（OSS/S3、支付/短信/LLM SDK、GORM/Prisma、Redis、Axios、Gin/FastAPI）：在外层 `infra/`、`adapter/`、`handler/`、`cmd/` 以及纯查询 `query/` 中 100% 正常使用；Aegis 只防止它们直接倒灌进 `domain/ports/usecase`（且支持同行加 `// reason: ...` 豁免）。
 
 ### 6. 如果本机没有装 `gitleaks` / `ast-grep` / `squawk` / `ruff`，`aegis` 还能用吗？
-**完全可用。** 全部核心防线（`PreToolUse`、`arch-guard`、`task-scope`、`secret-guard`、`baseline`、`commit-check`、`verify-guardrails`、`review-pack`、`learn`）均 100% 零外部依赖原生内置；上述开源 CLI 仅作为锦上添花的可选增强（检测到存在时才套进断网笼调用，未安装会自动平滑跳过）。
+**完全可用。** 全部核心防线（`PreToolUse`、`session-memory`、`arch-guard`、`task-scope`、`secret-guard`、`baseline`、`commit-check`、`verify-guardrails`、`review-pack`、`learn`）均 100% 零外部依赖原生内置；上述开源 CLI 仅作为锦上添花的可选增强（检测到存在时才套进断网笼调用，未安装会自动平滑跳过）。
+
+### 7. 新开窗口、挂载前就存在的历史老对话、或者 `/compact` 压缩后，AI 还是把规则忘光怎么办？
+`v1.3.0` 起已从全生命周期物理根治：新窗口第 0 秒由 `SessionStart` 自动把当前仓库标准件、任务锁、`handoff` 断点与最近踩坑压进首轮系统上下文；挂载前就开启的**历史老对话**首次发言、对话发生上下文压缩、或长对话每满 `12` 轮/`40` 步时，由 `PreInvocation` / `UserPromptSubmit` 按会话状态低频脉冲重锚；准备停手交差前，若改过代码却忘了修完红线或补跑 `aegis task verify`，`Stop` 钩子会直接拦停逼回补验。
 
 ---
 
@@ -490,6 +517,7 @@ aegis/
 ├── bin/aegis.mjs                      # 【CLI 总调度】check / check-commit / task / baseline / review / learn / init / doctor
 ├── core/                              # 【零依赖核心引擎】纯 Node.js >= 20 标准库，0 第三方依赖，0 内部环路
 │   ├── hook-router.mjs                #   ├── [事中硬拦] 三端协议自适应 + 护栏自保护 + 软链穿透 + Shell旁路 + Git分词
+│   ├── session-memory.mjs             #   ├── [防失忆环] SessionStart 唤醒 + 状态脉冲重锚 + Stop 完工门禁 + Handoff 胶囊
 │   ├── arch-guard.mjs                 #   ├── [向内依赖] 整洁架构 + tsconfig/go.mod 别名穿透 + DFS 循环依赖检测
 │   ├── task-scope.mjs                 #   ├── [任务范围] 动态 allowed_paths 物理锁 + Diff 绑定实测凭据 (.git/.aegis-verify.json)
 │   ├── secret-guard.mjs               #   ├── [脱敏防漏] 12 类凭据与带密码 URI 扫描、反占位符误报与全程 REDACTED 脱敏
@@ -513,11 +541,12 @@ aegis/
 ├── plugin.json & hooks.json           # 【原生插件壳】Antigravity 开箱挂载描述
 ├── rules/ & agents/ & skills/         # 【原生插件资产】全局规则、code-auditor 审查官及三大技能
 └── test/aegis.test.mjs                # 【全链路自测】15 组集成与对抗性绕过测试套件
+    & test/session-memory.test.mjs     #   └── 3 组防失忆生命周期钩子与跨窗口交接测试套件
 ```
 
 **2 分钟本地自测与离线审计：**
 ```bash
-npm test                                               # 跑通 15 组单元、对抗绕过与架构测试
+npm test                                               # 跑通 18 组单元、对抗绕过与防失忆生命周期测试
 node ./bin/aegis.mjs check --all --no-external         # Dogfood 自我门禁巡检
 node ./bin/aegis.mjs doctor                            # 只读宿主机状态与脱敏扫描
 npm pack --dry-run                                     # 核验零运行时依赖打包产物

@@ -1,8 +1,8 @@
 {
   "name": "aegis",
   "displayName": "Aegis — 全栈工程边界、内核断网门禁与独立只读审查套件",
-  "version": "1.2.0",
-  "description": "Zero-dependency local guardrails: multi-protocol PreToolUse blocker, kernel-offline git diff gate, and physically read-only code-auditor for Antigravity, Claude Code, and Codex.",
+  "version": "1.3.0",
+  "description": "Zero-dependency local guardrails: multi-protocol PreToolUse blocker, SessionStart/PreInvocation/Stop anti-amnesia hooks, kernel-offline git diff gate, and physically read-only code-auditor.",
   "license": "MIT",
   "disabled": false,
   "suggestedPrompts": [
@@ -10,6 +10,7 @@
     "运行 aegis check --staged 与 aegis check-commit 校验分端红线与提交报文规范",
     "调用独立只读 code-auditor 审查当前 git diff 并签发防漏审印章",
     "用 aegis learn 将本次纠偏或线上踩坑经验固化为 0-Token 物理拦截规则",
-    "运行 aegis doctor 体检本机 AI 代理安全配置、全局沉淀条目与离线沙盒状态"
+    "切换对话窗口或执行 /compact 前运行 aegis handoff save 存档跨窗口进度胶囊",
+    "运行 aegis doctor 体检本机 AI 代理安全配置、防失忆钩子与离线沙盒状态"
   ]
 }
