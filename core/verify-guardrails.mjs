@@ -7,7 +7,7 @@ import {
 } from './arch-guard.mjs';
 import { computeViolationFingerprint, loadBaselineSet } from './baseline.mjs';
 import { DEFAULT_CONFIG, loadGuardrailsConfig } from './config.mjs';
-import { hasHeadCommit, listUntrackedFiles } from './git-utils.mjs';
+import { hasHeadCommit, listUntrackedFiles, resolveRepoRoot } from './git-utils.mjs';
 import { runOfflineSync, whichSync } from './offline-runner.mjs';
 import { verifyReviewStamp } from './review-pack.mjs';
 import { redactSecrets, scanSecretsInText } from './secret-guard.mjs';
@@ -15,7 +15,7 @@ import { checkTaskVerification, getTaskScope, isPathAllowedByTaskScope } from '.
 
 export { DEFAULT_CONFIG, loadGuardrailsConfig };
 
-function isFileMatchingLearnedDomain(relPath, domain) {
+function isFileMatchingLearnedDomain(relPath, domain, rulePaths = []) {
   const norm = relPath.replace(/^\.\//, '');
   if (
     norm === '.guardrails.json' ||
@@ -27,6 +27,24 @@ function isFileMatchingLearnedDomain(relPath, domain) {
   }
   const ext = path.extname(norm).toLowerCase();
   if (ext === '.md') return false;
+  if (Array.isArray(rulePaths) && rulePaths.length > 0) {
+    const matched = rulePaths.some((p) => {
+      const clean = String(p || '')
+        .trim()
+        .replace(/\\/g, '/')
+        .replace(/^\.\//, '')
+        .replace(/\/+$/, '');
+      if (!clean) return false;
+      if (clean.startsWith('.')) return norm.endsWith(clean);
+      return (
+        norm === clean ||
+        norm.startsWith(clean + '/') ||
+        norm.includes('/' + clean + '/') ||
+        norm.endsWith('/' + clean)
+      );
+    });
+    if (!matched) return false;
+  }
   if (domain === 'frontend') {
     return ['.ts', '.tsx', '.js', '.jsx', '.vue', '.css', '.scss', '.html'].includes(ext);
   }
@@ -209,7 +227,9 @@ export function runGuardrailsCheck(cwd, options = {}) {
   const warnings = [];
   const infos = [];
 
-  if (!fs.existsSync(path.join(cwd, '.git')) && !execFileSyncSafeGitCheck(cwd)) {
+  const repoRoot = resolveRepoRoot(cwd);
+
+  if (!fs.existsSync(path.join(repoRoot, '.git')) && !execFileSyncSafeGitCheck(repoRoot)) {
     return {
       ok: false,
       errors: ['目标目录不是 Git 仓库，无法执行 diff 门禁检查。'],
@@ -219,21 +239,21 @@ export function runGuardrailsCheck(cwd, options = {}) {
     };
   }
 
-  const config = loadGuardrailsConfig(cwd, { homeDir: options.homeDir });
-  const useStaged = staged || !hasHeadCommit(cwd);
+  const config = loadGuardrailsConfig(repoRoot, { homeDir: options.homeDir });
+  const useStaged = staged || !hasHeadCommit(repoRoot);
   const includeUntracked = options.includeUntracked !== undefined ? Boolean(options.includeUntracked) : !useStaged;
   const diffArgs = useStaged ? ['diff', '--cached', '-U0', '--no-color'] : ['diff', 'HEAD', '-U0', '--no-color'];
-  const diffText = gitStdout(cwd, diffArgs);
+  const diffText = gitStdout(repoRoot, diffArgs);
   const parsedDiff = parseUnifiedDiff(diffText);
-  const statusList = getFileStatusList(cwd, useStaged);
+  const statusList = getFileStatusList(repoRoot, useStaged);
   const seenFiles = new Set([...statusList.map((x) => x.file), ...parsedDiff.keys()]);
 
   if (includeUntracked) {
-    for (const relFile of listUntrackedFiles(cwd)) {
+    for (const relFile of listUntrackedFiles(repoRoot)) {
       if (seenFiles.has(relFile)) continue;
       seenFiles.add(relFile);
       statusList.push({ status: 'A', file: relFile });
-      const absPath = path.join(cwd, relFile);
+      const absPath = path.join(repoRoot, relFile);
       try {
         if (fs.existsSync(absPath) && fs.statSync(absPath).isFile() && !isLockOrBinaryFile(relFile, absPath)) {
           const lines = fs.readFileSync(absPath, 'utf8').split('\n');
@@ -277,7 +297,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
   }
 
   // 1b. 动态任务允许路径边界检查 (aegis task lock / AEGIS_ALLOWED_PATHS)
-  const activeTaskScope = getTaskScope(cwd);
+  const activeTaskScope = getTaskScope(repoRoot);
   if (activeTaskScope) {
     for (const file of changedFiles) {
       const verdict = isPathAllowedByTaskScope(file, activeTaskScope);
@@ -296,15 +316,15 @@ export function runGuardrailsCheck(cwd, options = {}) {
       let fileContent = null;
       if (useStaged) {
         try {
-          fileContent = gitStdout(cwd, ['show', `:${file}`]);
+          fileContent = gitStdout(repoRoot, ['show', `:${file}`]);
         } catch {
-          const absFallback = path.join(cwd, file);
+          const absFallback = path.join(repoRoot, file);
           if (fs.existsSync(absFallback) && fs.statSync(absFallback).isFile()) {
             fileContent = fs.readFileSync(absFallback, 'utf8');
           }
         }
       } else {
-        const abs = path.join(cwd, file);
+        const abs = path.join(repoRoot, file);
         if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
           fileContent = fs.readFileSync(abs, 'utf8');
         }
@@ -317,7 +337,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
           : new Set(diffInfo.addedLines.map((l) => l.trim()).filter(Boolean));
       const archErrors = scanArchitectureContent(file, fileContent, config.architecture, {
         filterAddedLines,
-        cwd,
+        cwd: repoRoot,
       });
       errors.push(...archErrors);
     }
@@ -325,13 +345,13 @@ export function runGuardrailsCheck(cwd, options = {}) {
 
   // 1d. 跨文件循环依赖检测
   if (config.architecture?.enabled !== false && config.architecture?.detectCycles !== false) {
-    const cycleErrors = detectCircularDependencies(cwd, changedFiles, config.architecture);
+    const cycleErrors = detectCircularDependencies(repoRoot, changedFiles, config.architecture);
     errors.push(...cycleErrors);
   }
 
   // 2. 迁移注册检查（仅后端开启时执行）
   if (enableBackend && config.sql?.migrationDir && config.sql?.migrationRegistryFile) {
-    const regAbs = path.join(cwd, config.sql.migrationRegistryFile);
+    const regAbs = path.join(repoRoot, config.sql.migrationRegistryFile);
     if (fs.existsSync(regAbs)) {
       const regText = fs.readFileSync(regAbs, 'utf8');
       for (const item of statusList) {
@@ -351,7 +371,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
 
   // 3. 逐文件扫描 Diff 新增行与巨石文件净增上限
   for (const [file, info] of parsedDiff.entries()) {
-    const abs = path.join(cwd, file);
+    const abs = path.join(repoRoot, file);
     if (isLockOrBinaryFile(file, abs)) {
       continue;
     }
@@ -533,7 +553,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
           if (!rule?.pattern) continue;
           if (rule.domain === 'backend' && !enableBackend) continue;
           if (rule.domain === 'frontend' && !enableFrontend) continue;
-          if (!isFileMatchingLearnedDomain(file, rule.domain)) continue;
+          if (!isFileMatchingLearnedDomain(file, rule.domain, rule.paths)) continue;
           try {
             if (new RegExp(rule.pattern).test(line)) {
               errors.push(
@@ -559,7 +579,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
 
   // 5. 独立审查印章检查
   if (strictStamp || config.requireReviewStamp) {
-    const stampCheck = verifyReviewStamp(cwd, { staged: useStaged });
+    const stampCheck = verifyReviewStamp(repoRoot, { staged: useStaged });
     if (!stampCheck.valid) {
       errors.push(`[未通过独立审查印章校验] ${stampCheck.reason}`);
     } else {
@@ -569,7 +589,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
 
   // 5b. 实测通过凭据检查 (.git/.aegis-verify.json)
   if (requireTest || config.requireVerifiedTest) {
-    const testCheck = checkTaskVerification(cwd, { staged: useStaged });
+    const testCheck = checkTaskVerification(repoRoot, { staged: useStaged });
     if (!testCheck.valid) {
       errors.push(`[未通过真实验收凭据校验] ${testCheck.reason}`);
     } else {
@@ -579,16 +599,19 @@ export function runGuardrailsCheck(cwd, options = {}) {
 
   // 6. 可选开源离线 CLI 调度（全部套进 runOfflineSync 物理断网笼子）
   if (runExternalCli) {
-    runOptionalOfflineScanners(cwd, changedFiles, useStaged, errors, infos);
+    runOptionalOfflineScanners(repoRoot, changedFiles, useStaged, errors, infos);
   }
 
-  // 7. 存量历史债务基线过滤 (.aegis/baseline.json)：豁免已知旧债，零容忍任何新增违规
-  const baselineSet = loadBaselineSet(cwd);
+  // 7. 存量历史债务基线过滤 (.aegis/baseline.json)：豁免已知旧债，绝不放行单次净增超过上限的新增增肥
+  const baselineSet = loadBaselineSet(repoRoot);
   let filteredErrors = errors;
   if (baselineSet.size > 0 && errors.length > 0) {
     let suppressed = 0;
     filteredErrors = errors.filter((errMsg) => {
       const fp = computeViolationFingerprint(errMsg);
+      if (fp.category === '巨石文件防增肥') {
+        return true;
+      }
       if (baselineSet.has(fp.id)) {
         suppressed++;
         return false;

@@ -7,6 +7,9 @@ import {
   validateCommitMessage,
 } from './commit-check.mjs';
 import { DEFAULT_ARCH_CONFIG, scanArchitectureContent } from './arch-guard.mjs';
+import { computeViolationFingerprint, loadBaselineSet } from './baseline.mjs';
+import { DEFAULT_CONFIG, LEGACY_RAW_SECRET_PATTERNS } from './config.mjs';
+import { resolveRepoRoot } from './git-utils.mjs';
 import { loadGlobalCustomGuardrails } from './learn.mjs';
 import { redactSecrets, scanSecretsInText } from './secret-guard.mjs';
 import { getTaskScope, isPathAllowedByTaskScope } from './task-scope.mjs';
@@ -147,6 +150,7 @@ const SUPPORTED_HOOK_DIALECTS = new Set(['antigravity', 'claude', 'gemini', 'cli
 export function loadRepoGuardrailsConfig(cwd, options = {}) {
   const homeDir = options.homeDir || process.env.AEGIS_HOME || os.homedir();
   const globalCustom = loadGlobalCustomGuardrails(homeDir);
+  const repoRoot = cwd ? resolveRepoRoot(cwd) : cwd;
   const merged = {
     projectScope: 'auto',
     backendEnabled: true,
@@ -159,11 +163,12 @@ export function loadRepoGuardrailsConfig(cwd, options = {}) {
     ),
     globalShellPaths: [...DEFAULT_HOOK_CONFIG.globalShellPaths],
     forbidCopyPatterns: [...DEFAULT_HOOK_CONFIG.forbidCopyPatterns],
+    forbidCodePatterns: [...DEFAULT_CONFIG.forbidCodePatterns],
     learnedForbidPatterns: [...(globalCustom.learnedForbidPatterns || [])],
     commit: null,
   };
-  if (!cwd) return merged;
-  const cfgPath = path.join(cwd, '.guardrails.json');
+  if (!repoRoot) return merged;
+  const cfgPath = path.join(repoRoot, '.guardrails.json');
   if (!fs.existsSync(cfgPath)) return merged;
   try {
     const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
@@ -186,6 +191,9 @@ export function loadRepoGuardrailsConfig(cwd, options = {}) {
     }
     if (Array.isArray(raw.globalShellPaths)) merged.globalShellPaths = raw.globalShellPaths;
     if (Array.isArray(raw.forbidCopyPatterns)) merged.forbidCopyPatterns = raw.forbidCopyPatterns;
+    if (Array.isArray(raw.forbidCodePatterns)) {
+      merged.forbidCodePatterns = raw.forbidCodePatterns.filter((p) => !LEGACY_RAW_SECRET_PATTERNS.has(p));
+    }
     if (Array.isArray(raw.learnedForbidPatterns)) {
       const byId = new Map();
       for (const r of [...merged.learnedForbidPatterns, ...raw.learnedForbidPatterns]) {
@@ -200,7 +208,7 @@ export function loadRepoGuardrailsConfig(cwd, options = {}) {
   return merged;
 }
 
-function isFileMatchingLearnedDomain(relPath, domain) {
+function isFileMatchingLearnedDomain(relPath, domain, rulePaths = []) {
   const norm = relPath.replace(/^\.\//, '');
   if (
     norm === '.guardrails.json' ||
@@ -212,6 +220,24 @@ function isFileMatchingLearnedDomain(relPath, domain) {
   }
   const ext = path.extname(norm).toLowerCase();
   if (ext === '.md') return false;
+  if (Array.isArray(rulePaths) && rulePaths.length > 0) {
+    const matched = rulePaths.some((p) => {
+      const clean = String(p || '')
+        .trim()
+        .replace(/\\/g, '/')
+        .replace(/^\.\//, '')
+        .replace(/\/+$/, '');
+      if (!clean) return false;
+      if (clean.startsWith('.')) return norm.endsWith(clean);
+      return (
+        norm === clean ||
+        norm.startsWith(clean + '/') ||
+        norm.includes('/' + clean + '/') ||
+        norm.endsWith('/' + clean)
+      );
+    });
+    if (!matched) return false;
+  }
   if (domain === 'frontend') {
     return ['.ts', '.tsx', '.js', '.jsx', '.vue', '.css', '.scss', '.html'].includes(ext);
   }
@@ -222,6 +248,40 @@ function isFileMatchingLearnedDomain(relPath, domain) {
     );
   }
   return true;
+}
+
+function isCodeFileForForbidPatterns(relPath) {
+  const norm = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
+  if (
+    norm === '.guardrails.json' ||
+    norm === '.aegis' ||
+    norm.startsWith('.aegis/') ||
+    norm.includes('/.aegis/')
+  ) {
+    return false;
+  }
+  const ext = path.extname(norm).toLowerCase();
+  return !['.md', '.json', '.yml', '.yaml', '.toml', '.svg', '.lock', '.txt'].includes(ext);
+}
+
+function resolveTargetAgainstRepo(targetPath, invokeCwd, repoRoot) {
+  const raw = String(targetPath || '').trim();
+  if (!raw) return raw;
+  if (path.isAbsolute(raw)) return path.normalize(raw);
+  const baseInvoke = path.resolve(invokeCwd || process.cwd());
+  const baseRepo = path.resolve(repoRoot || baseInvoke);
+  const fromInvoke = path.resolve(baseInvoke, raw);
+  if (baseInvoke !== baseRepo) {
+    const subRel = path.relative(baseRepo, baseInvoke).split(path.sep).join('/');
+    const cleanTarget = raw.replace(/\\/g, '/').replace(/^\.\//, '');
+    if (
+      !fs.existsSync(fromInvoke) &&
+      (cleanTarget === subRel || cleanTarget.startsWith(subRel + '/') || fs.existsSync(path.resolve(baseRepo, raw)))
+    ) {
+      return path.resolve(baseRepo, raw);
+    }
+  }
+  return fromInvoke;
 }
 
 export function detectHookDialect(payload, toolName = '', options = {}) {
@@ -675,9 +735,10 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
     }
 
     const { edits, commands } = extractEditsAndCommands(toolName, args, cwd);
+    const repoRootForCommands = commands.length > 0 ? resolveRepoRoot(cwd) : cwd;
     const repoCfgForCommands =
-      commands.length > 0 ? loadRepoGuardrailsConfig(cwd, { homeDir: options.homeDir }) : null;
-    const activeTaskScopeForCommands = commands.length > 0 ? getTaskScope(cwd) : null;
+      commands.length > 0 ? loadRepoGuardrailsConfig(repoRootForCommands, { homeDir: options.homeDir }) : null;
+    const activeTaskScopeForCommands = commands.length > 0 ? getTaskScope(repoRootForCommands) : null;
 
     for (const cmd of commands) {
       if (isReadOnlyMode) {
@@ -737,7 +798,8 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
 
       const shellTargets = extractShellWriteTargets(cmd);
       for (const rawTarget of shellTargets) {
-        const { relPath: sRel, realRelPath: sReal, escapesRepo } = resolveRealRelative(rawTarget, cwd);
+        const absTarget = resolveTargetAgainstRepo(rawTarget, cwd, repoRootForCommands);
+        const { relPath: sRel, realRelPath: sReal, escapesRepo } = resolveRealRelative(absTarget, repoRootForCommands);
         for (const copyPat of repoCfgForCommands?.forbidCopyPatterns || []) {
           if (path.basename(sRel).includes(copyPat)) {
             return {
@@ -806,9 +868,11 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
     let askReason = null;
 
     for (const edit of edits) {
-      const editCwd = edit.cwd || cwd;
+      const rawEditCwd = edit.cwd || cwd;
+      const editCwd = resolveRepoRoot(rawEditCwd);
       const cfg = loadRepoGuardrailsConfig(editCwd, { homeDir: options.homeDir });
-      const { relPath, realRelPath, escapesRepo } = resolveRealRelative(edit.filePath, editCwd);
+      const absEditPath = resolveTargetAgainstRepo(edit.filePath, rawEditCwd, editCwd);
+      const { relPath, realRelPath, escapesRepo } = resolveRealRelative(absEditPath, editCwd);
 
       for (const copyPat of cfg.forbidCopyPatterns) {
         if (path.basename(relPath).includes(copyPat)) {
@@ -875,16 +939,56 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
             cwd: editCwd,
           });
           if (archErrors.length > 0) {
-            return {
-              decision: 'deny',
-              host,
-              reason: archErrors[0],
-            };
+            const baselineSet = loadBaselineSet(editCwd);
+            const unbaselinedErr = archErrors.find(
+              (err) => baselineSet.size === 0 || !baselineSet.has(computeViolationFingerprint(err).id)
+            );
+            if (unbaselinedErr) {
+              return {
+                decision: 'deny',
+                host,
+                reason: unbaselinedErr,
+              };
+            }
+          }
+        }
+
+        if (isCodeFileForForbidPatterns(relPath) && Array.isArray(cfg.forbidCodePatterns) && cfg.forbidCodePatterns.length > 0) {
+          const compiledCodePatterns = [];
+          for (const pat of cfg.forbidCodePatterns) {
+            if (!pat) continue;
+            try {
+              compiledCodePatterns.push({ pat, rx: new RegExp(pat) });
+            } catch {
+              // ignore malformed regex
+            }
+          }
+          if (compiledCodePatterns.length > 0) {
+            for (const line of String(edit.newContent).split('\n')) {
+              const trimmed = line.trim();
+              if (!trimmed) continue;
+              const isComment =
+                trimmed.startsWith('//') ||
+                trimmed.startsWith('/*') ||
+                trimmed.startsWith('*') ||
+                trimmed.startsWith('#') ||
+                trimmed.startsWith('<!--');
+              if (isComment || /(?:reason:|原因:)/i.test(line)) continue;
+              for (const { rx } of compiledCodePatterns) {
+                if (rx.test(line)) {
+                  return {
+                    decision: 'deny',
+                    host,
+                    reason: `[aegis 红线代码模式拦截] ${relPath} 命中禁止模式 ${rx}: ${redactSecrets(trimmed.slice(0, 100))}`,
+                  };
+                }
+              }
+            }
           }
         }
 
         for (const rule of cfg.learnedForbidPatterns || []) {
-          if (!rule?.pattern || !isFileMatchingLearnedDomain(relPath, rule.domain)) continue;
+          if (!rule?.pattern || !isFileMatchingLearnedDomain(relPath, rule.domain, rule.paths)) continue;
           try {
             if (new RegExp(rule.pattern).test(edit.newContent)) {
               return {

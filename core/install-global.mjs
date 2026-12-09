@@ -240,7 +240,7 @@ export function installGlobal(options = {}) {
     const agyPluginJson = {
       name: 'aegis',
       displayName: 'Aegis — 全栈工程边界、内核断网门禁与独立只读审查套件',
-      version: '1.4.0',
+      version: '1.5.0',
       description:
         '全通道 PreToolUse 硬拦截 + SessionStart/PreInvocation/Stop 防失忆闭环 + 国内外全生态 Agent 适配 + 物理只读 code-auditor',
       disabled: false,

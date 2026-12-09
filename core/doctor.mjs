@@ -31,7 +31,7 @@ function checkFileSafeFindings(filePath, findings) {
       message: `检测到 ${sf.ruleName}（${sf.matchPreview}，已自动脱敏），建议迁入系统环境变量或受限凭据文件`,
     });
   }
-  if (/npx(?:"|\s)+-y(?:"|\s)+[^"\n]*@latest/i.test(content)) {
+  if (/(?:npx(?:"|\s)+-y(?:"|\s)+[^"\n]*@latest|"command"\s*:\s*"npx"[^}]*"-y"[^}]*@latest)/i.test(content)) {
     findings.push({
       severity: 'MEDIUM',
       file: filePath,
@@ -69,8 +69,15 @@ export function runDoctor(options = {}) {
 
   const securityFindings = [];
   checkFileSafeFindings(path.join(homeDir, '.claude', 'settings.json'), securityFindings);
+  checkFileSafeFindings(path.join(homeDir, '.claude', 'settings.local.json'), securityFindings);
   checkFileSafeFindings(path.join(homeDir, '.codex', 'config.toml'), securityFindings);
   checkFileSafeFindings(path.join(homeDir, '.gemini', 'antigravity', 'mcp_config.json'), securityFindings);
+  checkFileSafeFindings(path.join(homeDir, '.gemini', 'settings.json'), securityFindings);
+  checkFileSafeFindings(path.join(homeDir, '.qwen', 'settings.json'), securityFindings);
+  checkFileSafeFindings(path.join(homeDir, '.codebuddy', 'settings.json'), securityFindings);
+  checkFileSafeFindings(path.join(homeDir, '.iflow', 'settings.json'), securityFindings);
+  checkFileSafeFindings(path.join(homeDir, '.kimi-code', 'config.toml'), securityFindings);
+  checkFileSafeFindings(path.join(homeDir, '.config', 'opencode', 'opencode.json'), securityFindings);
 
   const codexCfg = path.join(homeDir, '.codex', 'config.toml');
   if (fs.existsSync(codexCfg)) {

@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { classifyArchLayer, detectCircularDependencies, scanArchitectureContent } from './arch-guard.mjs';
 import { loadGuardrailsConfig } from './config.mjs';
+import { resolveRepoRoot } from './git-utils.mjs';
 
 export function getBaselinePath(cwd) {
-  return path.join(cwd, '.aegis', 'baseline.json');
+  return path.join(resolveRepoRoot(cwd), '.aegis', 'baseline.json');
 }
 
 export function computeViolationFingerprint(errorMsg) {
@@ -23,9 +24,10 @@ export function computeViolationFingerprint(errorMsg) {
 }
 
 function listTrackedFiles(cwd) {
+  const repoRoot = resolveRepoRoot(cwd);
   try {
     const out = execFileSync('git', ['ls-files'], {
-      cwd,
+      cwd: repoRoot,
       encoding: 'utf8',
       maxBuffer: 20 * 1024 * 1024,
     });
@@ -39,8 +41,9 @@ function listTrackedFiles(cwd) {
 }
 
 export function scanWorkspaceBaselineCandidates(cwd, customConfig = null) {
-  const config = customConfig || loadGuardrailsConfig(cwd);
-  const tracked = listTrackedFiles(cwd);
+  const repoRoot = resolveRepoRoot(cwd);
+  const config = customConfig || loadGuardrailsConfig(repoRoot);
+  const tracked = listTrackedFiles(repoRoot);
   const entriesMap = new Map();
   const codeCandidates = [];
   const threshold = Number(config.monolithLineThreshold) > 0 ? Number(config.monolithLineThreshold) : 1500;
@@ -61,7 +64,7 @@ export function scanWorkspaceBaselineCandidates(cwd, customConfig = null) {
     });
     if (frozen) continue;
 
-    const abs = path.join(cwd, rel);
+    const abs = path.join(repoRoot, rel);
     if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
 
     let buf;
@@ -77,14 +80,20 @@ export function scanWorkspaceBaselineCandidates(cwd, customConfig = null) {
     if (lineCount > threshold) {
       const msg = `[巨石文件防增肥] ${rel} 共 ${lineCount} 行 (> ${threshold})，本次净增 +${maxGrowth + 1} 行超过上限 +${maxGrowth}，请拆分子文件。`;
       const fp = computeViolationFingerprint(msg);
-      entriesMap.set(fp.id, { id: fp.id, file: rel, category: fp.category, sample: fp.normalized });
+      entriesMap.set(fp.id, {
+        id: fp.id,
+        file: rel,
+        category: fp.category,
+        sample: fp.normalized,
+        maxLines: lineCount,
+      });
     }
 
     const layer = classifyArchLayer(rel, config.architecture);
     if (layer.kind !== 'non-code' && layer.kind !== 'test') {
       codeCandidates.push(rel);
       if (config.projectScope !== 'frontend' && config.backend?.enabled !== false && config.architecture?.enabled !== false) {
-        const archErrs = scanArchitectureContent(rel, content, config.architecture, { cwd });
+        const archErrs = scanArchitectureContent(rel, content, config.architecture, { cwd: repoRoot });
         for (const err of archErrs) {
           const fp = computeViolationFingerprint(err);
           entriesMap.set(fp.id, { id: fp.id, file: rel, category: fp.category, sample: fp.normalized });
@@ -94,7 +103,7 @@ export function scanWorkspaceBaselineCandidates(cwd, customConfig = null) {
   }
 
   if (config.architecture?.enabled !== false && config.architecture?.detectCycles !== false && codeCandidates.length > 0) {
-    const cycleErrs = detectCircularDependencies(cwd, codeCandidates, config.architecture);
+    const cycleErrs = detectCircularDependencies(repoRoot, codeCandidates, config.architecture);
     for (const err of cycleErrs) {
       const fp = computeViolationFingerprint(err);
       entriesMap.set(fp.id, { id: fp.id, file: 'cycle', category: fp.category, sample: fp.normalized });
@@ -104,23 +113,66 @@ export function scanWorkspaceBaselineCandidates(cwd, customConfig = null) {
   return Array.from(entriesMap.values());
 }
 
-export function loadBaselineSet(cwd) {
+export function loadBaselineEntriesMap(cwd) {
   const basePath = getBaselinePath(cwd);
-  if (!fs.existsSync(basePath)) return new Set();
+  const map = new Map();
+  if (!fs.existsSync(basePath)) return map;
   try {
     const raw = JSON.parse(fs.readFileSync(basePath, 'utf8'));
-    if (!raw || !Array.isArray(raw.entries)) return new Set();
-    return new Set(raw.entries.map((e) => e?.id).filter(Boolean));
+    if (!raw || !Array.isArray(raw.entries)) return map;
+    for (const e of raw.entries) {
+      if (e && e.id) map.set(e.id, e);
+    }
   } catch {
-    return new Set();
+    // ignore malformed baseline file
   }
+  return map;
+}
+
+export function loadBaselineSet(cwd) {
+  return new Set(loadBaselineEntriesMap(cwd).keys());
+}
+
+export function checkBaselineStatus(cwd) {
+  const repoRoot = resolveRepoRoot(cwd);
+  const config = loadGuardrailsConfig(repoRoot);
+  const maxGrowth = Number(config.monolithMaxNetGrowth) >= 0 ? Number(config.monolithMaxNetGrowth) : 30;
+  const candidates = scanWorkspaceBaselineCandidates(repoRoot, config);
+  const baselineMap = loadBaselineEntriesMap(repoRoot);
+  const unresolvedNew = [];
+
+  for (const c of candidates) {
+    const prev = baselineMap.get(c.id);
+    if (!prev) {
+      unresolvedNew.push(c);
+      continue;
+    }
+    if (
+      c.category === '巨石文件防增肥' &&
+      Number.isFinite(prev.maxLines) &&
+      Number.isFinite(c.maxLines) &&
+      c.maxLines > prev.maxLines + maxGrowth
+    ) {
+      unresolvedNew.push({
+        ...c,
+        sample: `${c.sample} (当前 ${c.maxLines} 行已突破基线天花板 ${prev.maxLines} + ${maxGrowth} 行)`,
+      });
+    }
+  }
+
+  return {
+    baselineCount: baselineMap.size,
+    currentDebtCount: candidates.length,
+    unresolvedNew,
+  };
 }
 
 export function saveBaseline(cwd, options = {}) {
   const { force = false } = options;
-  const basePath = getBaselinePath(cwd);
-  const existingSet = loadBaselineSet(cwd);
-  const candidates = scanWorkspaceBaselineCandidates(cwd);
+  const repoRoot = resolveRepoRoot(cwd);
+  const basePath = getBaselinePath(repoRoot);
+  const existingSet = loadBaselineSet(repoRoot);
+  const candidates = scanWorkspaceBaselineCandidates(repoRoot);
 
   if (fs.existsSync(basePath) && !force && candidates.length > existingSet.size) {
     throw new Error(
@@ -139,15 +191,27 @@ export function saveBaseline(cwd, options = {}) {
 }
 
 export function shrinkBaseline(cwd) {
-  const basePath = getBaselinePath(cwd);
+  const repoRoot = resolveRepoRoot(cwd);
+  const basePath = getBaselinePath(repoRoot);
   if (!fs.existsSync(basePath)) {
     throw new Error('未找到 .aegis/baseline.json，请先运行 aegis baseline --save');
   }
   const raw = JSON.parse(fs.readFileSync(basePath, 'utf8'));
   const oldEntries = Array.isArray(raw.entries) ? raw.entries : [];
-  const currentCandidates = scanWorkspaceBaselineCandidates(cwd);
-  const currentIds = new Set(currentCandidates.map((e) => e.id));
-  const kept = oldEntries.filter((e) => e && currentIds.has(e.id));
+  const currentCandidates = scanWorkspaceBaselineCandidates(repoRoot);
+  const currentMap = new Map(currentCandidates.map((e) => [e.id, e]));
+  const kept = oldEntries
+    .filter((e) => e && currentMap.has(e.id))
+    .map((e) => {
+      const cur = currentMap.get(e.id);
+      if (Number.isFinite(cur?.maxLines)) {
+        return {
+          ...e,
+          maxLines: Number.isFinite(e.maxLines) ? Math.min(e.maxLines, cur.maxLines) : cur.maxLines,
+        };
+      }
+      return e;
+    });
 
   const payload = {
     version: 1,

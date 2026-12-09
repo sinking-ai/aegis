@@ -2,9 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  loadBaselineSet,
+  checkBaselineStatus,
   saveBaseline,
-  scanWorkspaceBaselineCandidates,
   shrinkBaseline,
 } from '../core/baseline.mjs';
 import { validateCommitMessage } from '../core/commit-check.mjs';
@@ -15,6 +14,7 @@ import { installGlobal, uninstallGlobal } from '../core/install-global.mjs';
 import {
   learnRule,
   listLearnedRules,
+  matchLearnedRules,
   promoteLearnedRule,
   removeLearnedRule,
 } from '../core/learn.mjs';
@@ -74,8 +74,9 @@ function printHelp() {
   aegis task verify [--staged] [--cmd <command>] [-- <command...>] [--cwd <dir>]
   aegis handoff [save | show | clear] [--summary <text>] [--done "a;b"] [--next "c;d"] [--notes <text>] [--shared] [--json] [--cwd <dir>]
   aegis baseline [--save | --shrink | --check] [--force] [--json] [--cwd <dir>]
-  aegis learn [add] --title <title> [--reason <text>] [--lesson <text>] [--forbid <regex>] [--pair <A:B>] [--freeze <path>] [--domain <general|backend|frontend|collaboration|workflow>] [--global | --project] [--cwd <dir>] [--home <dir>]
+  aegis learn [add] --title <title> [--reason <text>] [--lesson <text>] [--forbid <regex>] [--pair <A:B>] [--freeze <path>] [--paths <p1,p2>] [--tags <t1,t2>] [--domain <general|backend|frontend|collaboration|workflow>] [--global | --project] [--cwd <dir>] [--home <dir>]
   aegis learn list [--project | --global | --all] [--json] [--cwd <dir>] [--home <dir>]
+  aegis learn match [--query <text>] [--files <f1,f2>] [--limit <n>] [--json] [--cwd <dir>] [--home <dir>]
   aegis learn promote <id> [--cwd <dir>] [--home <dir>]
   aegis learn remove <id> [--global | --project] [--cwd <dir>] [--home <dir>]
   aegis review [--packet | --stamp | --verify-stamp] [--staged] [--require-test] [--reviewer <name>] [--cwd <dir>]
@@ -320,14 +321,15 @@ async function main() {
       );
       return;
     }
-    const candidates = scanWorkspaceBaselineCandidates(cwd);
-    const baselineSet = loadBaselineSet(cwd);
-    const unresolvedNew = candidates.filter((c) => !baselineSet.has(c.id));
+    const status = checkBaselineStatus(cwd);
+    const baselineCount = status.baselineCount;
+    const candidates = { length: status.currentDebtCount };
+    const unresolvedNew = status.unresolvedNew;
     if (flags.json) {
       console.log(
         JSON.stringify(
           {
-            baselineCount: baselineSet.size,
+            baselineCount,
             currentDebtCount: candidates.length,
             newDebtOutsideBaseline: unresolvedNew,
           },
@@ -337,7 +339,7 @@ async function main() {
       );
     } else {
       console.log(
-        `[BASELINE STATUS] 基线锁定 ${baselineSet.size} 项 | 当前存量 ${candidates.length} 项 | 基线外新增 ${unresolvedNew.length} 项`
+        `[BASELINE STATUS] 基线锁定 ${baselineCount} 项 | 当前存量 ${candidates.length} 项 | 基线外新增 ${unresolvedNew.length} 项`
       );
       for (const item of unresolvedNew.slice(0, 10)) {
         console.warn(`  - ${item.sample}`);
@@ -385,6 +387,42 @@ async function main() {
       return;
     }
 
+    if (sub === 'match' || sub === 'search') {
+      const cfg = loadGuardrailsConfig(cwd, { homeDir });
+      const query =
+        typeof flags.query === 'string'
+          ? flags.query
+          : positionals.slice(2).join(' ');
+      const activePaths =
+        typeof flags.files === 'string'
+          ? flags.files
+          : typeof flags.paths === 'string'
+            ? flags.paths
+            : [];
+      const limit = flags.limit ? Number(flags.limit) : 5;
+      const scope = flags.global ? 'global' : flags.project ? 'project' : 'all';
+      const res = matchLearnedRules({
+        cwd,
+        homeDir,
+        scope,
+        projectScope: cfg.projectScope,
+        query,
+        activePaths,
+        limit,
+      });
+      if (flags.json) {
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      console.log(`=== 上下文精准匹配记忆 (${res.matched.length}/${res.totalCandidates} 条, scope=${cfg.projectScope}) ===`);
+      for (const m of res.matched) {
+        console.log(
+          `  - [score=${m.score}][${m.origin}:${m.rule.id}][${m.rule.domain}] ${m.rule.title} (${m.reasons.join(', ')})`
+        );
+      }
+      return;
+    }
+
     if (sub === 'add') {
       const target = flags.global ? 'global' : 'project';
       const res = learnRule({
@@ -398,6 +436,8 @@ async function main() {
         forbidPattern: typeof flags.forbid === 'string' ? flags.forbid : '',
         pairedSync: typeof flags.pair === 'string' ? flags.pair : null,
         frozenPath: typeof flags.freeze === 'string' ? flags.freeze : '',
+        paths: typeof flags.paths === 'string' ? flags.paths : '',
+        tags: typeof flags.tags === 'string' ? flags.tags : '',
         source: typeof flags.source === 'string' ? flags.source : 'manual',
       });
       console.log(

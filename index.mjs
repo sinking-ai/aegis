@@ -51,6 +51,7 @@ export {
   learnRule,
   listLearnedRules,
   loadGlobalCustomGuardrails,
+  matchLearnedRules,
   promoteLearnedRule,
   removeLearnedRule,
 } from './core/learn.mjs';
@@ -63,8 +64,10 @@ export {
   scanArchitectureContent,
 } from './core/arch-guard.mjs';
 export {
+  checkBaselineStatus,
   computeViolationFingerprint,
   getBaselinePath,
+  loadBaselineEntriesMap,
   loadBaselineSet,
   saveBaseline,
   scanWorkspaceBaselineCandidates,
@@ -80,6 +83,7 @@ export {
   hasHeadCommit,
   listUntrackedFiles,
   resolveGitDir,
+  resolveRepoRoot,
 } from './core/git-utils.mjs';
 export {
   buildMemoryCapsule,

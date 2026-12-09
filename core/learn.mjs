@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { resolveRepoRoot } from './git-utils.mjs';
 
 export const LEARNED_DOMAINS = Object.freeze([
   'general',
@@ -28,12 +29,12 @@ function getStorePaths(target, cwd, homeDir) {
       guardrailsPath: path.join(baseDir, 'global-guardrails.json'),
     };
   }
-  const baseDir = path.join(cwd, '.aegis');
+  const baseDir = path.join(resolveRepoRoot(cwd), '.aegis');
   return {
     baseDir,
     registryPath: path.join(baseDir, 'learned-rules.json'),
     lessonsPath: path.join(baseDir, 'LESSONS.md'),
-    guardrailsPath: path.join(cwd, '.guardrails.json'),
+    guardrailsPath: path.join(resolveRepoRoot(cwd), '.guardrails.json'),
   };
 }
 
@@ -102,6 +103,93 @@ function renderLessonsMarkdown(target, rules) {
   return `${heading}\n\n${hint}\n\n${lines.join('\n')}\n`;
 }
 
+function normalizeCommaList(raw, { isPath = false } = {}) {
+  if (!raw) return [];
+  const items = Array.isArray(raw) ? raw : String(raw).split(/[,;]/);
+  const out = [];
+  const seen = new Set();
+  for (const item of items) {
+    let val = String(item || '').trim();
+    if (!val) continue;
+    if (isPath) {
+      val = val.replace(/\\/g, '/').replace(/^\.\//, '');
+      if (!val) continue;
+    }
+    const key = isPath ? val : val.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(val);
+  }
+  return out;
+}
+
+const QUERY_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'this', 'that', 'from', 'into', 'when', 'must', 'have',
+  'aegis', 'code', 'file', 'files', 'fix', 'feat', 'refactor', 'add', 'use', 'using',
+]);
+
+const CJK_STOP_BIGRAMS = new Set([
+  '一下', '一个', '这个', '那个', '怎么', '如何', '为什么', '什么', '我们', '你们',
+  '可以', '需要', '进行', '问题', '代码', '文件', '当前', '时候', '必须', '禁止',
+]);
+
+function tokenizeSearchTerms(text) {
+  const input = String(text || '').toLowerCase();
+  if (!input.trim()) return [];
+  const tokens = new Set();
+
+  for (const m of input.matchAll(/[a-z0-9_.-]{2,}/g)) {
+    const w = m[0].replace(/^[._-]+|[._-]+$/g, '');
+    if (w.length >= 2 && !QUERY_STOPWORDS.has(w)) {
+      tokens.add(w);
+    }
+  }
+
+  for (const m of input.matchAll(/[\u4e00-\u9fff]{2,}/g)) {
+    const run = m[0];
+    if (run.length <= 6 && !CJK_STOP_BIGRAMS.has(run)) {
+      tokens.add(run);
+    }
+    for (let i = 0; i <= run.length - 2; i++) {
+      const bi = run.slice(i, i + 2);
+      if (!CJK_STOP_BIGRAMS.has(bi)) tokens.add(bi);
+    }
+  }
+
+  return Array.from(tokens);
+}
+
+function doesPathMatchAffinity(activeNorm, rulePathNorm) {
+  const ap = String(activeNorm || '').replace(/\\/g, '/').replace(/^\.\//, '');
+  const rp = String(rulePathNorm || '').replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!ap || !rp) return false;
+  if (rp.startsWith('.')) {
+    return ap.endsWith(rp) || ap.toLowerCase().endsWith(rp.toLowerCase());
+  }
+  const cleanRp = rp.replace(/\/+$/, '');
+  const cleanAp = ap.replace(/\/+$/, '');
+  if (!cleanRp || !cleanAp) return false;
+  return (
+    cleanAp === cleanRp ||
+    cleanAp.startsWith(cleanRp + '/') ||
+    cleanRp.startsWith(cleanAp + '/') ||
+    cleanAp.includes('/' + cleanRp + '/') ||
+    cleanAp.endsWith('/' + cleanRp)
+  );
+}
+
+const MOUNTED_HOST_INSTRUCTION_FILES = [
+  ['.codex', 'AGENTS.md'],
+  ['.claude', 'CLAUDE.md'],
+  ['.gemini', 'GEMINI.md'],
+  ['.qwen', 'QWEN.md'],
+  ['.codebuddy', 'CODEBUDDY.md'],
+  ['.iflow', 'IFLOW.md'],
+  ['.kimi-code', 'AGENTS.md'],
+  ['.pi', 'agent', 'AGENTS.md'],
+  ['.config', 'opencode', 'AGENTS.md'],
+];
+
 function syncMountedHostLessons(homeDir, lessonsContent) {
   const resolvedHome = resolveHomeDir(homeDir);
   const agyRulesDir = path.join(resolvedHome, '.gemini', 'config', 'plugins', 'aegis', 'rules');
@@ -116,6 +204,36 @@ function syncMountedHostLessons(homeDir, lessonsContent) {
       updated.push(customLessonsTarget);
     }
   }
+
+  const customRefLine = `@${path.join(resolvedHome, '.aegis', 'custom', 'GLOBAL_LESSONS.md')}`;
+  for (const segments of MOUNTED_HOST_INSTRUCTION_FILES) {
+    const mdPath = path.join(resolvedHome, ...segments);
+    if (!fs.existsSync(mdPath)) continue;
+    let raw = '';
+    try {
+      raw = fs.readFileSync(mdPath, 'utf8');
+    } catch {
+      continue;
+    }
+    // Only sync hosts where Aegis is actually mounted
+    if (!raw.includes('GLOBAL_AGENTS.md')) continue;
+
+    if (lessonsContent) {
+      if (!raw.includes(customRefLine)) {
+        const sep = raw.length > 0 && !raw.endsWith('\n') ? '\n' : '';
+        fs.writeFileSync(mdPath, `${raw}${sep}${customRefLine}\n`, 'utf8');
+        updated.push(mdPath);
+      }
+    } else if (raw.includes(customRefLine)) {
+      const next = raw
+        .split('\n')
+        .filter((line) => line.trim() !== customRefLine)
+        .join('\n');
+      fs.writeFileSync(mdPath, next.endsWith('\n') || !next ? next : `${next}\n`, 'utf8');
+      updated.push(mdPath);
+    }
+  }
+
   return updated;
 }
 
@@ -167,6 +285,7 @@ function syncLearnedArtifacts(target, cwd, homeDir, rules, removedRule = null) {
       title: r.title,
       reason: r.reason,
       pattern: r.forbidPattern,
+      ...(Array.isArray(r.paths) && r.paths.length > 0 ? { paths: r.paths } : {}),
     }));
 
   const currentIds = new Set(rules.map((r) => r.id));
@@ -246,6 +365,8 @@ export function learnRule(options = {}) {
     forbidPattern = '',
     pairedSync = null,
     frozenPath = '',
+    paths: rawPaths = [],
+    tags: rawTags = [],
     source = 'manual',
   } = options;
 
@@ -264,6 +385,8 @@ export function learnRule(options = {}) {
   const cleanForbid = String(forbidPattern || '').trim();
   const normPair = normalizePairedSync(pairedSync);
   const cleanFrozen = String(frozenPath || '').trim();
+  const normPaths = normalizeCommaList(rawPaths, { isPath: true });
+  const normTags = normalizeCommaList(rawTags, { isPath: false });
 
   if (!cleanLesson && !cleanForbid && !normPair && !cleanFrozen) {
     throw new Error('至少需要提供 --lesson、--forbid、--pair 或 --freeze 之一');
@@ -293,6 +416,8 @@ export function learnRule(options = {}) {
     ...(cleanForbid ? { forbidPattern: cleanForbid } : {}),
     ...(normPair ? { pairedSync: normPair } : {}),
     ...(cleanFrozen ? { frozenPath: cleanFrozen } : {}),
+    ...(normPaths.length > 0 ? { paths: normPaths } : {}),
+    ...(normTags.length > 0 ? { tags: normTags } : {}),
     source,
     createdAt: existingIdx >= 0 ? rules[existingIdx].createdAt : now,
     updatedAt: now,
@@ -340,6 +465,153 @@ export function listLearnedRules(options = {}) {
   return { projectRules, globalRules };
 }
 
+export function matchLearnedRules(options = {}) {
+  const {
+    cwd = process.cwd(),
+    homeDir,
+    scope = 'all',
+    projectScope = 'auto',
+    query = '',
+    activePaths: rawActivePaths = [],
+    limit = 4,
+    preferLessons = false,
+  } = options;
+
+  const { projectRules, globalRules } = listLearnedRules({ cwd, homeDir, scope });
+  const merged = [];
+  const seen = new Set();
+  for (const r of projectRules || []) {
+    const key = r?.id || r?.title;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push({ rule: r, origin: 'project' });
+  }
+  for (const r of globalRules || []) {
+    const key = r?.id || r?.title;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push({ rule: r, origin: 'global' });
+  }
+
+  const activePaths = normalizeCommaList(rawActivePaths, { isPath: true });
+  const queryTerms = tokenizeSearchTerms(query);
+  const pathHintTerms = tokenizeSearchTerms(activePaths.join(' '));
+  const scored = [];
+
+  for (const { rule, origin } of merged) {
+    // 1. Hard domain isolation by projectScope
+    if (projectScope === 'frontend' && rule.domain === 'backend') continue;
+    if (projectScope === 'backend' && rule.domain === 'frontend') continue;
+
+    let score = origin === 'project' ? 12 : 4;
+    const reasons = [`origin:${origin}`];
+
+    // 2. Stack / domain affinity
+    if (rule.domain === projectScope) {
+      score += 15;
+      reasons.push(`domain:${rule.domain}`);
+    } else if (rule.domain === 'general' || rule.domain === 'collaboration' || rule.domain === 'workflow') {
+      score += 5;
+    }
+
+    // 3. Explicit paths & extensions affinity + implicit pairedSync/frozenPath
+    const rulePaths = normalizeCommaList(
+      [
+        ...(Array.isArray(rule.paths) ? rule.paths : []),
+        ...(rule.frozenPath ? [rule.frozenPath] : []),
+        ...(rule.pairedSync?.whenModified ? [rule.pairedSync.whenModified] : []),
+        ...(rule.pairedSync?.requireNoticeOrUpdated ? [rule.pairedSync.requireNoticeOrUpdated] : []),
+      ],
+      { isPath: true }
+    );
+
+    let pathHitCount = 0;
+    if (activePaths.length > 0 && rulePaths.length > 0) {
+      for (const ap of activePaths) {
+        for (const rp of rulePaths) {
+          if (doesPathMatchAffinity(ap, rp)) {
+            pathHitCount++;
+            score += rp.startsWith('.') ? 25 : 35;
+            reasons.push(`path:${rp}`);
+            break;
+          }
+        }
+      }
+      if (pathHitCount === 0 && Array.isArray(rule.paths) && rule.paths.length > 0) {
+        score -= 8;
+      }
+    }
+
+    const tagsText = Array.isArray(rule.tags) ? rule.tags.join(' ').toLowerCase() : '';
+    const titleText = String(rule.title || '').toLowerCase();
+    const bodyText = `${rule.lesson || ''} ${rule.reason || ''}`.toLowerCase();
+
+    if (pathHitCount === 0 && pathHintTerms.length > 0) {
+      let hintBonus = 0;
+      for (const term of pathHintTerms) {
+        if (tagsText.includes(term) || titleText.includes(term) || bodyText.includes(term)) {
+          hintBonus += 8;
+        }
+      }
+      if (hintBonus > 0) {
+        score += Math.min(20, hintBonus);
+        reasons.push('path-token');
+      }
+    }
+
+    // 4. Bilingual query / userPrompt keyword affinity
+    let queryHit = 0;
+    if (queryTerms.length > 0) {
+      let queryScore = 0;
+      for (const term of queryTerms) {
+        if (tagsText && tagsText.includes(term)) {
+          queryScore += 20;
+          queryHit++;
+          reasons.push(`tag:${term}`);
+        } else if (titleText.includes(term)) {
+          queryScore += 10;
+          queryHit++;
+          reasons.push(`title:${term}`);
+        } else if (bodyText.includes(term)) {
+          queryScore += 5;
+          queryHit++;
+          reasons.push(`text:${term}`);
+        }
+      }
+      score += Math.min(60, queryScore);
+    }
+
+    // 5. Capsule hygiene: non-regex lessons keep narrative slots; pure regex rules yield unless relevant
+    if (preferLessons) {
+      if (rule.lesson) {
+        score += 10;
+      } else if ((rule.forbidPattern || rule.frozenPath) && pathHitCount === 0 && queryHit === 0) {
+        score -= 6;
+      }
+    }
+
+    scored.push({
+      rule,
+      origin,
+      score,
+      reasons: Array.from(new Set(reasons)),
+    });
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const ta = String(a.rule.updatedAt || a.rule.createdAt || '');
+    const tb = String(b.rule.updatedAt || b.rule.createdAt || '');
+    return tb.localeCompare(ta);
+  });
+
+  const cap = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.trunc(Number(limit)) : 4;
+  return {
+    totalCandidates: scored.length,
+    matched: scored.slice(0, cap),
+  };
+}
+
 export function promoteLearnedRule(options = {}) {
   const { cwd = process.cwd(), homeDir, id } = options;
   if (!id) throw new Error('请指定要升格的规则 ID');
@@ -359,6 +631,8 @@ export function promoteLearnedRule(options = {}) {
     forbidPattern: targetRule.forbidPattern,
     pairedSync: targetRule.pairedSync,
     frozenPath: targetRule.frozenPath,
+    paths: targetRule.paths,
+    tags: targetRule.tags,
     source: 'promoted',
   });
 }

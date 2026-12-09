@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_ARCH_CONFIG } from './arch-guard.mjs';
+import { resolveRepoRoot } from './git-utils.mjs';
 import { loadGlobalCustomGuardrails } from './learn.mjs';
 
-const LEGACY_RAW_SECRET_PATTERNS = new Set([
+export const LEGACY_RAW_SECRET_PATTERNS = new Set([
   'sk-proj-[A-Za-z0-9_-]{20,}',
   'sk-ant-[A-Za-z0-9_-]{20,}',
   'AKIA[0-9A-Z]{16}',
@@ -65,7 +66,8 @@ export const DEFAULT_CONFIG = Object.freeze({
 export function loadGuardrailsConfig(cwd, options = {}) {
   const homeDir = options.homeDir || process.env.AEGIS_HOME || os.homedir();
   const globalCustom = loadGlobalCustomGuardrails(homeDir);
-  const cfgPath = path.join(cwd, '.guardrails.json');
+  const repoRoot = resolveRepoRoot(cwd);
+  const cfgPath = path.join(repoRoot, '.guardrails.json');
   const baseCfg = structuredClone(DEFAULT_CONFIG);
   const userCfg = fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8')) : {};
 

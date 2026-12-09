@@ -1,7 +1,44 @@
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+
+function safeRealpath(target) {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    return path.resolve(target);
+  }
+}
+
+export function resolveRepoRoot(cwd) {
+  const start = path.resolve(cwd || process.cwd());
+  const stopBoundaries = new Set([
+    path.resolve(os.tmpdir()),
+    safeRealpath(os.tmpdir()),
+    path.resolve(os.homedir()),
+    safeRealpath(os.homedir()),
+  ]);
+
+  let cursor = start;
+  while (cursor) {
+    if (stopBoundaries.has(cursor) || stopBoundaries.has(safeRealpath(cursor))) {
+      break;
+    }
+    try {
+      if (fs.existsSync(path.join(cursor, '.git'))) {
+        return cursor;
+      }
+    } catch {
+      // ignore permission errors while walking up
+    }
+    const parent = path.dirname(cursor);
+    if (parent === cursor) break;
+    cursor = parent;
+  }
+  return start;
+}
 
 export function gitExec(cwd, args) {
   return execFileSync('git', args, {

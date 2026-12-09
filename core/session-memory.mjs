@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { loadGuardrailsConfig } from './config.mjs';
-import { computeDiffHash, gitExec, hasHeadCommit, resolveGitDir } from './git-utils.mjs';
-import { listLearnedRules } from './learn.mjs';
+import { computeDiffHash, gitExec, hasHeadCommit, resolveGitDir, resolveRepoRoot } from './git-utils.mjs';
+import { listLearnedRules, matchLearnedRules } from './learn.mjs';
 import { verifyReviewStamp } from './review-pack.mjs';
 import { redactSecrets } from './secret-guard.mjs';
 import { checkTaskVerification, getTaskScope } from './task-scope.mjs';
@@ -94,8 +94,9 @@ function hasStagedChanges(porcelainText) {
 }
 
 export function getHandoffPaths(cwd) {
-  const gitDir = resolveGitDir(cwd);
-  const sharedMdPath = path.join(cwd, '.aegis', 'HANDOFF.md');
+  const repoRoot = resolveRepoRoot(cwd);
+  const gitDir = resolveGitDir(repoRoot);
+  const sharedMdPath = path.join(repoRoot, '.aegis', 'HANDOFF.md');
   if (gitDir) {
     return {
       localJsonPath: path.join(gitDir, '.aegis-handoff.json'),
@@ -104,7 +105,7 @@ export function getHandoffPaths(cwd) {
     };
   }
   return {
-    localJsonPath: path.join(cwd, '.aegis', 'handoff.json'),
+    localJsonPath: path.join(repoRoot, '.aegis', 'handoff.json'),
     localMdPath: sharedMdPath,
     sharedMdPath,
   };
@@ -248,8 +249,7 @@ export function clearHandoff(cwd, options = {}) {
   return { removed: removed.length > 0, paths: removed };
 }
 
-function extractRepoAgentsHighlights(cwd) {
-  const agentsPath = path.join(cwd, 'AGENTS.md');
+function parseSingleAgentsFileHighlights(agentsPath) {
   if (!fs.existsSync(agentsPath)) {
     return { hasAgentsMd: false, l1Cmd: '', canonicals: [] };
   }
@@ -297,19 +297,46 @@ function extractRepoAgentsHighlights(cwd) {
   return { hasAgentsMd: true, l1Cmd, canonicals };
 }
 
+function extractRepoAgentsHighlights(cwd, repoRoot = resolveRepoRoot(cwd)) {
+  const rootInfo = parseSingleAgentsFileHighlights(path.join(repoRoot, 'AGENTS.md'));
+  if (path.resolve(cwd) !== path.resolve(repoRoot)) {
+    const subInfo = parseSingleAgentsFileHighlights(path.join(cwd, 'AGENTS.md'));
+    if (subInfo.hasAgentsMd) {
+      const mergedCanonicals = Array.from(new Set([...subInfo.canonicals, ...rootInfo.canonicals])).slice(0, 4);
+      return {
+        hasAgentsMd: true,
+        l1Cmd: subInfo.l1Cmd || rootInfo.l1Cmd,
+        canonicals: mergedCanonicals,
+      };
+    }
+  }
+  return rootInfo;
+}
+
+function extractPorcelainPaths(lines) {
+  const out = [];
+  for (const line of lines || []) {
+    const body = String(line || '').replace(/^[!?MADRCU\s]{2}\s+/, '').trim();
+    if (!body) continue;
+    const arrowIdx = body.lastIndexOf(' -> ');
+    out.push(arrowIdx >= 0 ? body.slice(arrowIdx + 4).trim() : body);
+  }
+  return out;
+}
+
 export function buildMemoryCapsule(cwd, options = {}) {
+  const repoRoot = resolveRepoRoot(cwd);
   const mode = options.mode === 'pulse' ? 'pulse' : 'full';
   const triggerReason = options.triggerReason || 'session-start';
-  const cfg = loadGuardrailsConfig(cwd, { homeDir: options.homeDir });
+  const cfg = loadGuardrailsConfig(repoRoot, { homeDir: options.homeDir });
   const maxBytes =
     options.maxBytes || (mode === 'pulse' ? 850 : Number(cfg.lifecycle?.maxCapsuleBytes) || 1500);
 
-  const hasGuardrailsFile = fs.existsSync(path.join(cwd, '.guardrails.json'));
-  const taskScope = getTaskScope(cwd);
-  const handoff = loadHandoff(cwd);
-  const learned = listLearnedRules({ cwd, homeDir: options.homeDir, scope: 'all' });
-  const agentsInfo = extractRepoAgentsHighlights(cwd);
-  const currentBranch = safeGitBranch(cwd);
+  const hasGuardrailsFile = fs.existsSync(path.join(repoRoot, '.guardrails.json'));
+  const taskScope = getTaskScope(repoRoot);
+  const handoff = loadHandoff(repoRoot);
+  const agentsInfo = extractRepoAgentsHighlights(cwd, repoRoot);
+  const currentBranch = safeGitBranch(repoRoot);
 
   const lines = [`[Aegis 防失忆护栏 | ${triggerReason}]`];
 
@@ -333,7 +360,7 @@ export function buildMemoryCapsule(cwd, options = {}) {
   }
 
   if (taskScope) {
-    const verify = checkTaskVerification(cwd, { staged: false });
+    const verify = checkTaskVerification(repoRoot, { staged: false });
     const forbidPart = taskScope.forbiddenPaths?.length
       ? ` | forbid=[${taskScope.forbiddenPaths.join(', ')}]`
       : '';
@@ -354,19 +381,37 @@ export function buildMemoryCapsule(cwd, options = {}) {
     lines.push(`[跨窗交接${branchWarn}] ${handoff.summary || '存在未完结断点'}${doneStr}${nextStr}${notesStr}`);
   }
 
-  const combinedRules = [];
-  const seenRuleIds = new Set();
-  for (const r of [...(learned.projectRules || []), ...(learned.globalRules || [])]) {
-    const key = r.id || r.title;
-    if (!key || seenRuleIds.has(key)) continue;
-    seenRuleIds.add(key);
-    combinedRules.push(r);
-  }
+  const dirtyPaths = extractPorcelainPaths(safeGitStatusLines(repoRoot, 15));
+  const activePaths = Array.from(
+    new Set([
+      ...(Array.isArray(options.activePaths) ? options.activePaths : []),
+      ...(taskScope?.allowedPaths || []),
+      ...(handoff?.taskScope?.allowedPaths || []),
+      ...dirtyPaths,
+    ])
+  );
+  const contextQuery = [
+    options.query || '',
+    taskScope?.name || '',
+    handoff?.summary || '',
+    ...(handoff?.next || []),
+  ]
+    .filter(Boolean)
+    .join(' ');
   const lessonLimit = mode === 'pulse' ? 2 : 4;
-  if (combinedRules.length > 0) {
-    const summaryList = combinedRules
-      .slice(0, lessonLimit)
-      .map((r) => `${r.title}${r.reason ? `(${r.reason})` : ''}`)
+  const matchRes = matchLearnedRules({
+    cwd: repoRoot,
+    homeDir: options.homeDir,
+    scope: 'all',
+    projectScope: cfg.projectScope,
+    query: contextQuery,
+    activePaths,
+    limit: lessonLimit,
+    preferLessons: true,
+  });
+  if (matchRes.matched.length > 0) {
+    const summaryList = matchRes.matched
+      .map(({ rule: r }) => `${r.title}${r.reason ? `(${r.reason})` : ''}`)
       .join('；');
     lines.push(`[历史踩坑必避] ${summaryList}`);
   }
@@ -587,8 +632,9 @@ export function evaluateSessionStartHook(rawOrObj, options = {}) {
   if (!cwd || !fs.existsSync(cwd) || isReadOnly) {
     return { host, injectText: '', response: {} };
   }
+  const repoRoot = resolveRepoRoot(cwd);
 
-  const cfg = loadGuardrailsConfig(cwd, { homeDir: options.homeDir });
+  const cfg = loadGuardrailsConfig(repoRoot, { homeDir: options.homeDir });
   if (cfg.lifecycle?.sessionStart === false) {
     return { host, injectText: '', response: {} };
   }
@@ -598,13 +644,14 @@ export function evaluateSessionStartHook(rawOrObj, options = {}) {
     mode: 'full',
     triggerReason,
     homeDir: options.homeDir,
+    query: String(payload.lastUserInput || payload.prompt || '').trim(),
   });
 
   const sessionId = String(payload.conversationId || payload.session_id || payload.taskId || '');
   if (sessionId) {
-    const hashes = computeSafeRepoHashes(cwd);
+    const hashes = computeSafeRepoHashes(repoRoot);
     const steps = Number(payload.initialNumSteps || 0);
-    saveSessionState(cwd, sessionId, {
+    saveSessionState(repoRoot, sessionId, {
       sessionId,
       initialized: true,
       createdAt: new Date().toISOString(),
@@ -616,7 +663,7 @@ export function evaluateSessionStartHook(rawOrObj, options = {}) {
       lastSeenSteps: steps,
       baselineWorktreeHash: hashes.worktreeHash,
       baselineStagedHash: hashes.stagedHash,
-      lastContextFingerprint: computeContextFingerprint(cwd),
+      lastContextFingerprint: computeContextFingerprint(repoRoot),
       lastBlockedDiffKey: '',
     });
   }
@@ -641,8 +688,9 @@ export function evaluatePulseHook(rawOrObj, options = {}) {
   if (!cwd || !fs.existsSync(cwd) || isReadOnly) {
     return { host, triggered: false, reason: 'skip', injectText: '', response: {} };
   }
+  const repoRoot = resolveRepoRoot(cwd);
 
-  const cfg = loadGuardrailsConfig(cwd, { homeDir: options.homeDir });
+  const cfg = loadGuardrailsConfig(repoRoot, { homeDir: options.homeDir });
   if (cfg.lifecycle?.pulseRefresher === false) {
     return { host, triggered: false, reason: 'disabled', injectText: '', response: {} };
   }
@@ -651,8 +699,8 @@ export function evaluatePulseHook(rawOrObj, options = {}) {
   const invocationNum = Number(payload.invocationNum || 0);
   const initialNumSteps = Number(payload.initialNumSteps || 0);
   const userPrompt = String(payload.lastUserInput || payload.prompt || '').trim();
-  const currentFp = computeContextFingerprint(cwd);
-  const state = loadSessionState(cwd, sessionId);
+  const currentFp = computeContextFingerprint(repoRoot);
+  const state = loadSessionState(repoRoot, sessionId);
 
   const claudeEventName = payload.hook_event_name || 'UserPromptSubmit';
   const effectiveInv = invocationNum > 0 ? invocationNum : (state?.lastSeenInvocation || 0) + 1;
@@ -674,7 +722,7 @@ export function evaluatePulseHook(rawOrObj, options = {}) {
     !isCompaction &&
     currentFp === state.lastContextFingerprint
   ) {
-    saveSessionState(cwd, sessionId, {
+    saveSessionState(repoRoot, sessionId, {
       ...state,
       lastSeenInvocation: effectiveInv,
       lastSeenSteps: initialNumSteps || state.lastSeenSteps || 0,
@@ -699,7 +747,7 @@ export function evaluatePulseHook(rawOrObj, options = {}) {
   }
 
   if (!triggerReason) {
-    saveSessionState(cwd, sessionId, {
+    saveSessionState(repoRoot, sessionId, {
       ...state,
       lastSeenInvocation: effectiveInv,
       lastSeenSteps: initialNumSteps || state.lastSeenSteps || 0,
@@ -711,10 +759,11 @@ export function evaluatePulseHook(rawOrObj, options = {}) {
     mode,
     triggerReason,
     homeDir: options.homeDir,
+    query: userPrompt,
   });
 
-  const baseHashes = state?.initialized ? null : computeSafeRepoHashes(cwd);
-  saveSessionState(cwd, sessionId, {
+  const baseHashes = state?.initialized ? null : computeSafeRepoHashes(repoRoot);
+  saveSessionState(repoRoot, sessionId, {
     ...(state || {}),
     sessionId,
     initialized: true,
@@ -779,18 +828,20 @@ export function evaluateStopHook(rawOrObj, options = {}) {
     return allowStop(`terminal-${payload.terminationReason}`);
   }
 
-  const cfg = loadGuardrailsConfig(cwd, { homeDir: options.homeDir });
+  const repoRoot = resolveRepoRoot(cwd);
+
+  const cfg = loadGuardrailsConfig(repoRoot, { homeDir: options.homeDir });
   if (cfg.lifecycle?.stopGate === false) {
     return allowStop('disabled');
   }
 
-  if (!resolveGitDir(cwd)) {
+  if (!resolveGitDir(repoRoot)) {
     return allowStop('not-git');
   }
 
   let porcelain = '';
   try {
-    porcelain = gitExec(cwd, ['status', '--porcelain']).trim();
+    porcelain = gitExec(repoRoot, ['status', '--porcelain']).trim();
   } catch {
     return allowStop('git-status-failed');
   }
@@ -798,10 +849,10 @@ export function evaluateStopHook(rawOrObj, options = {}) {
     return allowStop('clean-workspace');
   }
 
-  const hashes = computeSafeRepoHashes(cwd);
+  const hashes = computeSafeRepoHashes(repoRoot);
   const diffKey = `${hashes.worktreeHash}:${hashes.stagedHash}`;
   const sessionId = String(payload.conversationId || payload.session_id || payload.taskId || '');
-  const state = sessionId ? loadSessionState(cwd, sessionId) : null;
+  const state = sessionId ? loadSessionState(repoRoot, sessionId) : null;
 
   if (
     state?.initialized &&
@@ -815,14 +866,14 @@ export function evaluateStopHook(rawOrObj, options = {}) {
     return allowStop('already-blocked-same-diff');
   }
 
-  const worktreeRes = runGuardrailsCheck(cwd, {
+  const worktreeRes = runGuardrailsCheck(repoRoot, {
     staged: false,
     includeUntracked: true,
     runExternalCli: false,
     homeDir: options.homeDir,
   });
   const stagedRes = hasStagedChanges(porcelain)
-    ? runGuardrailsCheck(cwd, {
+    ? runGuardrailsCheck(repoRoot, {
         staged: true,
         runExternalCli: false,
         homeDir: options.homeDir,
@@ -838,7 +889,7 @@ export function evaluateStopHook(rawOrObj, options = {}) {
   }
 
   if (sessionId) {
-    saveSessionState(cwd, sessionId, {
+    saveSessionState(repoRoot, sessionId, {
       ...(state || {
         sessionId,
         initialized: false,
