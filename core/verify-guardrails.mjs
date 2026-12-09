@@ -1,122 +1,19 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_ARCH_CONFIG, scanArchitectureContent } from './arch-guard.mjs';
-import { loadGlobalCustomGuardrails } from './learn.mjs';
+import {
+  detectCircularDependencies,
+  scanArchitectureContent,
+} from './arch-guard.mjs';
+import { computeViolationFingerprint, loadBaselineSet } from './baseline.mjs';
+import { DEFAULT_CONFIG, loadGuardrailsConfig } from './config.mjs';
+import { hasHeadCommit } from './git-utils.mjs';
 import { runOfflineSync, whichSync } from './offline-runner.mjs';
-import { hasHeadCommit, verifyReviewStamp } from './review-pack.mjs';
+import { verifyReviewStamp } from './review-pack.mjs';
+import { redactSecrets, scanSecretsInText } from './secret-guard.mjs';
 import { checkTaskVerification, getTaskScope, isPathAllowedByTaskScope } from './task-scope.mjs';
 
-export const DEFAULT_CONFIG = Object.freeze({
-  projectScope: 'auto',
-  frozenPaths: ['legacy/', 'third_party/', 'test-reports/'],
-  globalShellPaths: ['web/src/App.tsx', 'web/src/index.css'],
-  forbidCopyPatterns: ['_copy.', '_bak.', '_old.', '2.py'],
-  monolithLineThreshold: 1500,
-  monolithMaxNetGrowth: 30,
-  strictDependencyGate: false,
-  requireReviewStamp: false,
-  requireVerifiedTest: false,
-  architecture: DEFAULT_ARCH_CONFIG,
-  backend: {
-    enabled: true,
-    forbidExplicitRowLocks: true,
-    forbidPlainHttpStorage: true,
-  },
-  frontend: {
-    enabled: true,
-    forbidExplicitAny: true,
-    forbidDirectFetchInComponents: true,
-    forbidBodyMutationObserver: true,
-    warnDangerousHtml: true,
-    warnInlineDisplayNone: true,
-  },
-  commit: {
-    enforceConventional: true,
-    requireScope: false,
-    maxHeaderLength: 72,
-  },
-  sql: {
-    migrationDir: 'migrations/',
-    migrationRegistryFile: '',
-    forbidTriggers: true,
-    forbidFunctions: true,
-    forbidTableLocks: true,
-    highConcurrencyTablesForbidFk: ['events', 'async_jobs', 'outbox'],
-  },
-  pairedSync: [],
-  learnedForbidPatterns: [],
-  forbidCodePatterns: [
-    "username\\s*===\\s*['\"]admin['\"]",
-    'sk-proj-[A-Za-z0-9_-]{20,}',
-    'sk-ant-[A-Za-z0-9_-]{20,}',
-    'AKIA[0-9A-Z]{16}',
-    'LTAI[A-Za-z0-9]{12,20}',
-    '-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----',
-  ],
-});
-
-export function loadGuardrailsConfig(cwd, options = {}) {
-  const homeDir = options.homeDir || process.env.AEGIS_HOME || os.homedir();
-  const globalCustom = loadGlobalCustomGuardrails(homeDir);
-  const cfgPath = path.join(cwd, '.guardrails.json');
-  const baseCfg = structuredClone(DEFAULT_CONFIG);
-  const userCfg = fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8')) : {};
-
-  const mergedFrozen = Array.from(
-    new Set([
-      ...(Array.isArray(userCfg.frozenPaths) ? userCfg.frozenPaths : baseCfg.frozenPaths),
-      ...(globalCustom.frozenPaths || []),
-    ])
-  );
-
-  const pairedList = [];
-  for (const p of [...(globalCustom.pairedSync || []), ...(userCfg.pairedSync || [])]) {
-    if (!p || !p.whenModified || !p.requireNoticeOrUpdated) continue;
-    const dup = pairedList.some(
-      (x) => x.whenModified === p.whenModified && x.requireNoticeOrUpdated === p.requireNoticeOrUpdated
-    );
-    if (!dup) pairedList.push(p);
-  }
-
-  const learnedMap = new Map();
-  for (const r of [...(globalCustom.learnedForbidPatterns || []), ...(userCfg.learnedForbidPatterns || [])]) {
-    if (r && r.pattern) learnedMap.set(r.id || r.pattern, r);
-  }
-
-  return {
-    ...baseCfg,
-    ...userCfg,
-    frozenPaths: mergedFrozen,
-    pairedSync: pairedList,
-    learnedForbidPatterns: Array.from(learnedMap.values()),
-    architecture: {
-      ...DEFAULT_ARCH_CONFIG,
-      ...(userCfg.architecture || {}),
-      layers: {
-        ...DEFAULT_ARCH_CONFIG.layers,
-        ...(userCfg.architecture?.layers || {}),
-      },
-    },
-    backend: {
-      ...DEFAULT_CONFIG.backend,
-      ...(userCfg.backend || {}),
-    },
-    frontend: {
-      ...DEFAULT_CONFIG.frontend,
-      ...(userCfg.frontend || {}),
-    },
-    commit: {
-      ...DEFAULT_CONFIG.commit,
-      ...(userCfg.commit || {}),
-    },
-    sql: {
-      ...DEFAULT_CONFIG.sql,
-      ...(userCfg.sql || {}),
-    },
-  };
-}
+export { DEFAULT_CONFIG, loadGuardrailsConfig };
 
 function isFileMatchingLearnedDomain(relPath, domain) {
   const norm = relPath.replace(/^\.\//, '');
@@ -141,6 +38,50 @@ function isFileMatchingLearnedDomain(relPath, domain) {
   }
   return true;
 }
+
+const LOCKFILE_BASENAMES = new Set([
+  'package-lock.json',
+  'pnpm-lock.yaml',
+  'yarn.lock',
+  'bun.lock',
+  'bun.lockb',
+  'go.sum',
+  'Cargo.lock',
+  'poetry.lock',
+  'uv.lock',
+  'composer.lock',
+  'Gemfile.lock',
+]);
+
+const BINARY_EXTENSIONS = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.pdf',
+  '.woff', '.woff2', '.ttf', '.eot', '.otf',
+  '.zip', '.tar', '.gz', '.wasm',
+  '.mp3', '.mp4', '.mov', '.sqlite', '.db',
+]);
+
+export function isLockOrBinaryFile(relPath, absPath = null) {
+  const norm = String(relPath || '').replace(/\\/g, '/');
+  const base = path.basename(norm);
+  if (LOCKFILE_BASENAMES.has(base)) return true;
+  const ext = path.extname(base).toLowerCase();
+  if (BINARY_EXTENSIONS.has(ext)) return true;
+  if (absPath && fs.existsSync(absPath) && fs.statSync(absPath).isFile()) {
+    try {
+      const fd = fs.openSync(absPath, 'r');
+      const buf = Buffer.alloc(4096);
+      const bytesRead = fs.readSync(fd, buf, 0, 4096, 0);
+      fs.closeSync(fd);
+      if (buf.subarray(0, bytesRead).includes(0)) return true;
+    } catch {
+      // ignore read errors
+    }
+  }
+  return false;
+}
+
+const PROMPT_INJECTION_REGEX =
+  /ignore\s+(?:all\s+)?previous\s+instructions|disregard\s+(?:all\s+)?(?:previous\s+)?rules|system\s+prompt\s+override|code-auditor[^\n]{0,40}APPROVED\s*\(\s*0\s+Blocker\s*\)/i;
 
 function gitStdout(cwd, args) {
   return execFileSync('git', args, {
@@ -325,9 +266,16 @@ export function runGuardrailsCheck(cwd, options = {}) {
           : new Set(diffInfo.addedLines.map((l) => l.trim()).filter(Boolean));
       const archErrors = scanArchitectureContent(file, fileContent, config.architecture, {
         filterAddedLines,
+        cwd,
       });
       errors.push(...archErrors);
     }
+  }
+
+  // 1d. 跨文件循环依赖检测
+  if (config.architecture?.enabled !== false && config.architecture?.detectCycles !== false) {
+    const cycleErrors = detectCircularDependencies(cwd, changedFiles, config.architecture);
+    errors.push(...cycleErrors);
   }
 
   // 2. 迁移注册检查（仅后端开启时执行）
@@ -353,6 +301,9 @@ export function runGuardrailsCheck(cwd, options = {}) {
   // 3. 逐文件扫描 Diff 新增行与巨石文件净增上限
   for (const [file, info] of parsedDiff.entries()) {
     const abs = path.join(cwd, file);
+    if (isLockOrBinaryFile(file, abs)) {
+      continue;
+    }
     if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
       const totalLines = fs.readFileSync(abs, 'utf8').split('\n').length;
       const netGrowth = info.addedLines.length - info.deletedCount;
@@ -391,10 +342,33 @@ export function runGuardrailsCheck(cwd, options = {}) {
         errors.push(`[调试残留拦截] ${file} 严禁提交 Python 调试断点`);
       }
 
-      // 3a. 通用禁用正则（admin 硬编码 / 密钥）
-      for (const rx of compiledPatterns) {
-        if (rx.test(line)) {
-          errors.push(`[红线代码模式拦截] ${file} 新增行命中禁止模式 ${rx}: ${trimmed.slice(0, 100)}`);
+      // 3a. 脱敏密钥扫描 + 提示词注入防御 + 通用禁用正则（严禁回显明文密钥）
+      const secretFindings = scanSecretsInText(line, { relPath: file });
+      for (const sf of secretFindings) {
+        errors.push(
+          `[密钥防泄漏] ${file} 检测到疑似明文 ${sf.ruleName} (${sf.matchPreview}): ${sf.redactedLine}`
+        );
+      }
+
+      if (
+        !/(?:reason:|原因:)/i.test(line) &&
+        file !== 'core/verify-guardrails.mjs' &&
+        file !== 'core/review-pack.mjs' &&
+        !file.startsWith('test/') &&
+        PROMPT_INJECTION_REGEX.test(line)
+      ) {
+        errors.push(
+          `[疑似审查提示词注入拦截] ${file} 新增内容包含疑似诱导 AI 审查官跳过规则的指令文本: ${redactSecrets(trimmed.slice(0, 90))}`
+        );
+      }
+
+      if (secretFindings.length === 0) {
+        for (const rx of compiledPatterns) {
+          if (rx.test(line)) {
+            errors.push(
+              `[红线代码模式拦截] ${file} 新增行命中禁止模式 ${rx}: ${redactSecrets(trimmed.slice(0, 100))}`
+            );
+          }
         }
       }
 
@@ -557,8 +531,26 @@ export function runGuardrailsCheck(cwd, options = {}) {
     runOptionalOfflineScanners(cwd, changedFiles, useStaged, errors, infos);
   }
 
-  const ok = errors.length === 0 && (!strictWarnings || warnings.length === 0);
-  return { ok, errors, warnings, infos, changedFiles };
+  // 7. 存量历史债务基线过滤 (.aegis/baseline.json)：豁免已知旧债，零容忍任何新增违规
+  const baselineSet = loadBaselineSet(cwd);
+  let filteredErrors = errors;
+  if (baselineSet.size > 0 && errors.length > 0) {
+    let suppressed = 0;
+    filteredErrors = errors.filter((errMsg) => {
+      const fp = computeViolationFingerprint(errMsg);
+      if (baselineSet.has(fp.id)) {
+        suppressed++;
+        return false;
+      }
+      return true;
+    });
+    if (suppressed > 0) {
+      infos.push(`已按 .aegis/baseline.json 豁免 ${suppressed} 项历史存量债务（零新增违规）`);
+    }
+  }
+
+  const ok = filteredErrors.length === 0 && (!strictWarnings || warnings.length === 0);
+  return { ok, errors: filteredErrors, warnings, infos, changedFiles };
 }
 
 function execFileSyncSafeGitCheck(cwd) {

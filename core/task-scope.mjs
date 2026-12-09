@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { computeDiffHash, resolveGitDir } from './review-pack.mjs';
+import { computeDiffHash, resolveGitDir } from './git-utils.mjs';
 
 function normalizeRulePath(rule) {
   const cleaned = String(rule || '')

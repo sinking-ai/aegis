@@ -41,9 +41,24 @@ export {
 export {
   DEFAULT_ARCH_CONFIG,
   classifyArchLayer,
+  detectCircularDependencies,
   extractImportsAndEnvReads,
+  loadProjectImportAliases,
   scanArchitectureContent,
 } from './core/arch-guard.mjs';
+export {
+  computeViolationFingerprint,
+  getBaselinePath,
+  loadBaselineSet,
+  saveBaseline,
+  scanWorkspaceBaselineCandidates,
+  shrinkBaseline,
+} from './core/baseline.mjs';
+export {
+  SECRET_RULES,
+  redactSecrets,
+  scanSecretsInText,
+} from './core/secret-guard.mjs';
 export {
   checkTaskVerification,
   getTaskScope,

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 
 export const DEFAULT_ARCH_CONFIG = Object.freeze({
@@ -406,9 +407,125 @@ function isForbiddenTechPackage(spec, forbiddenList) {
   return false;
 }
 
-function resolveImportSegments(relPath, spec) {
-  const normRel = normalizePosixPath(relPath);
+function stripJsonCommentsAndTrailingCommas(raw) {
+  let out = '';
+  let inStr = false;
+  let escaped = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    const next = raw[i + 1];
+    if (inStr) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inStr = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      out += ch;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      while (i < raw.length && raw[i] !== '\n') i++;
+      out += '\n';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < raw.length && !(raw[i] === '*' && raw[i + 1] === '/')) i++;
+      i++;
+      continue;
+    }
+    out += ch;
+  }
+  return out.replace(/,\s*([}\]])/g, '$1');
+}
+
+export function loadProjectImportAliases(cwd) {
+  const aliases = { tsPaths: [], baseUrl: '.', goModule: null };
+  if (!cwd) return aliases;
+
+  for (const cfgFile of ['tsconfig.json', 'jsconfig.json']) {
+    const abs = path.join(cwd, cfgFile);
+    if (!fs.existsSync(abs)) continue;
+    try {
+      const parsed = JSON.parse(stripJsonCommentsAndTrailingCommas(fs.readFileSync(abs, 'utf8')));
+      const opts = parsed?.compilerOptions || {};
+      const baseUrl = normalizePosixPath(opts.baseUrl || '.') || '.';
+      aliases.baseUrl = baseUrl;
+      const pathsObj = opts.paths && typeof opts.paths === 'object' ? opts.paths : {};
+      for (const [pattern, targets] of Object.entries(pathsObj)) {
+        if (!Array.isArray(targets) || targets.length === 0) continue;
+        const rawTarget = String(targets[0] || '');
+        const hasStar = pattern.endsWith('/*') && rawTarget.endsWith('/*');
+        const prefix = hasStar ? pattern.slice(0, -1) : pattern.replace(/\*$/, '');
+        const targetRawPrefix = hasStar ? rawTarget.slice(0, -1) : rawTarget.replace(/\*$/, '');
+        const targetPrefix = normalizePosixPath(
+          baseUrl === '.' ? targetRawPrefix : path.posix.join(baseUrl, targetRawPrefix)
+        );
+        aliases.tsPaths.push({ prefix, targetPrefix, wildcard: hasStar || pattern.includes('*') });
+      }
+      aliases.tsPaths.sort((a, b) => b.prefix.length - a.prefix.length);
+      break;
+    } catch {
+      // ignore malformed tsconfig/jsconfig
+    }
+  }
+
+  const goModPath = path.join(cwd, 'go.mod');
+  if (fs.existsSync(goModPath)) {
+    try {
+      const goMod = fs.readFileSync(goModPath, 'utf8');
+      const m = goMod.match(/^\s*module\s+([^\s]+)/m);
+      if (m) aliases.goModule = m[1].trim();
+    } catch {
+      // ignore
+    }
+  }
+
+  return aliases;
+}
+
+function applyImportAlias(spec, aliases) {
   const trimmed = String(spec || '').trim();
+  if (!aliases || !trimmed) return { spec: trimmed, isRepoLocal: false };
+
+  if (aliases.goModule && (trimmed === aliases.goModule || trimmed.startsWith(`${aliases.goModule}/`))) {
+    const rest = trimmed === aliases.goModule ? '' : trimmed.slice(aliases.goModule.length + 1);
+    return { spec: rest || '.', isRepoLocal: true };
+  }
+
+  for (const entry of aliases.tsPaths || []) {
+    if (entry.wildcard) {
+      if (trimmed.startsWith(entry.prefix)) {
+        return {
+          spec: normalizePosixPath(entry.targetPrefix + trimmed.slice(entry.prefix.length)),
+          isRepoLocal: true,
+        };
+      }
+    } else if (trimmed === entry.prefix) {
+      return {
+        spec: normalizePosixPath(entry.targetPrefix),
+        isRepoLocal: true,
+      };
+    }
+  }
+
+  return { spec: trimmed, isRepoLocal: false };
+}
+
+function resolveImportSegments(relPath, spec, aliases = null) {
+  const normRel = normalizePosixPath(relPath);
+  const aliased = applyImportAlias(spec, aliases);
+  const trimmed = aliased.spec;
+  if (aliased.isRepoLocal) {
+    return trimmed.replace(/\\/g, '/').split('/').filter(Boolean);
+  }
   if (trimmed.startsWith('./') || trimmed.startsWith('../') || trimmed === '.' || trimmed === '..') {
     const baseDir = path.posix.dirname(normRel);
     const resolved = path.posix.normalize(path.posix.join(baseDir === '.' ? '' : baseDir, trimmed));
@@ -503,6 +620,7 @@ export function scanArchitectureContent(relPath, content, archConfig, options = 
     return [];
   }
 
+  const aliases = options.aliases || (options.cwd ? loadProjectImportAliases(options.cwd) : null);
   const items = extractImportsAndEnvReads(ext, content, { isSnippet: Boolean(options.isSnippet) });
   const filterAddedLines = options.filterAddedLines || null;
   const errors = [];
@@ -527,7 +645,7 @@ export function scanArchitectureContent(relPath, content, archConfig, options = 
       continue;
     }
 
-    const resolvedSegs = resolveImportSegments(normPath, item.spec);
+    const resolvedSegs = resolveImportSegments(normPath, item.spec, aliases);
 
     if (isInnerLayer) {
       const targetLayer = classifyTargetLayerFromSegments(resolvedSegs, cfg);
@@ -546,6 +664,156 @@ export function scanArchitectureContent(relPath, content, archConfig, options = 
           `[整洁架构跨模块越界] ${normPath} (模块 ${sourceLayer.moduleName}) 严禁直接引用其他业务模块 (${crossMod.targetModule}) 的内部私有实现/数据模型 ("${item.spec}")；必须通过公开端口或契约交互。`
         );
       }
+    }
+  }
+
+  return errors;
+}
+
+function resolveLocalTargetsForCycle(cwd, fromRel, spec, aliases, cfg) {
+  const normFrom = normalizePosixPath(fromRel);
+  const extFrom = path.posix.extname(normFrom).toLowerCase();
+  const aliased = applyImportAlias(spec, aliases);
+  const s = aliased.spec;
+  const isRel = s.startsWith('./') || s.startsWith('../');
+  if (!isRel && !aliased.isRepoLocal) {
+    return [];
+  }
+
+  const baseCandidate = isRel
+    ? normalizePosixPath(path.posix.normalize(path.posix.join(path.posix.dirname(normFrom), s)))
+    : normalizePosixPath(s);
+
+  if (!baseCandidate || baseCandidate.startsWith('..')) return [];
+
+  if (extFrom === '.go') {
+    const dirAbs = path.join(cwd, baseCandidate);
+    if (baseCandidate === path.posix.dirname(normFrom)) return [];
+    if (fs.existsSync(dirAbs) && fs.statSync(dirAbs).isDirectory()) {
+      return fs
+        .readdirSync(dirAbs)
+        .filter((f) => f.endsWith('.go') && !f.endsWith('_test.go'))
+        .map((f) => path.posix.join(baseCandidate, f));
+    }
+    return [];
+  }
+
+  const tryPaths = [
+    baseCandidate,
+    `${baseCandidate}.ts`,
+    `${baseCandidate}.tsx`,
+    `${baseCandidate}.js`,
+    `${baseCandidate}.jsx`,
+    `${baseCandidate}.mjs`,
+    `${baseCandidate}.cjs`,
+    `${baseCandidate}.py`,
+    `${baseCandidate}/index.ts`,
+    `${baseCandidate}/index.tsx`,
+    `${baseCandidate}/index.js`,
+    `${baseCandidate}/index.mjs`,
+    `${baseCandidate}/__init__.py`,
+  ];
+
+  for (const cand of tryPaths) {
+    const abs = path.join(cwd, cand);
+    if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+      const layer = classifyArchLayer(cand, cfg);
+      if (layer.kind === 'test' || layer.kind === 'non-code') return [];
+      return [cand];
+    }
+  }
+  return [];
+}
+
+function canonicalCycleKey(cycleNodes) {
+  const core = cycleNodes.slice(0, -1);
+  if (core.length === 0) return '';
+  let minIdx = 0;
+  for (let i = 1; i < core.length; i++) {
+    if (core[i] < core[minIdx]) minIdx = i;
+  }
+  const rotated = [...core.slice(minIdx), ...core.slice(0, minIdx)];
+  return rotated.join(' -> ');
+}
+
+export function detectCircularDependencies(cwd, seedFiles, archConfig) {
+  const cfg = mergeArchConfig(archConfig);
+  if (!cwd || !cfg.enabled || archConfig?.detectCycles === false) return [];
+
+  const aliases = loadProjectImportAliases(cwd);
+  const seedList = (seedFiles || [])
+    .map((f) => normalizePosixPath(f))
+    .filter((f) => {
+      const ext = path.posix.extname(f).toLowerCase();
+      if (!CODE_EXTENSIONS.has(ext)) return false;
+      const layer = classifyArchLayer(f, cfg);
+      return layer.kind !== 'test' && layer.kind !== 'non-code';
+    });
+
+  if (seedList.length === 0) return [];
+  const seedSet = new Set(seedList);
+  const adjCache = new Map();
+  const maxNodes = 250;
+
+  function getNeighbors(relFile) {
+    if (adjCache.has(relFile)) return adjCache.get(relFile);
+    if (adjCache.size >= maxNodes) return [];
+    const abs = path.join(cwd, relFile);
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+      adjCache.set(relFile, []);
+      return [];
+    }
+    const ext = path.posix.extname(relFile).toLowerCase();
+    const content = fs.readFileSync(abs, 'utf8');
+    const items = extractImportsAndEnvReads(ext, content, { isSnippet: false });
+    const neighbors = [];
+    for (const item of items) {
+      if (item.type !== 'import' || item.hasReason) continue;
+      for (const target of resolveLocalTargetsForCycle(cwd, relFile, item.spec, aliases, cfg)) {
+        if (!neighbors.includes(target) && target !== relFile) {
+          neighbors.push(target);
+        }
+      }
+    }
+    adjCache.set(relFile, neighbors);
+    return neighbors;
+  }
+
+  const state = new Map();
+  const stack = [];
+  const seenKeys = new Set();
+  const errors = [];
+
+  function dfs(u) {
+    state.set(u, 1);
+    stack.push(u);
+    for (const v of getNeighbors(u)) {
+      const st = state.get(v) || 0;
+      if (st === 1) {
+        const startIdx = stack.indexOf(v);
+        if (startIdx >= 0) {
+          const cycle = [...stack.slice(startIdx), v];
+          if (cycle.some((n) => seedSet.has(n))) {
+            const key = canonicalCycleKey(cycle);
+            if (key && !seenKeys.has(key)) {
+              seenKeys.add(key);
+              errors.push(
+                `[整洁架构循环依赖拦截] 检测到模块循环依赖环: ${cycle.join(' -> ')}；请抽取共享契约至更内层 domain/ports 打断环路。`
+              );
+            }
+          }
+        }
+      } else if (st === 0) {
+        dfs(v);
+      }
+    }
+    stack.pop();
+    state.set(u, 2);
+  }
+
+  for (const seed of seedList) {
+    if ((state.get(seed) || 0) === 0) {
+      dfs(seed);
     }
   }
 

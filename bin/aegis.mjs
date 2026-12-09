@@ -1,6 +1,12 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  loadBaselineSet,
+  saveBaseline,
+  scanWorkspaceBaselineCandidates,
+  shrinkBaseline,
+} from '../core/baseline.mjs';
 import { validateCommitMessage } from '../core/commit-check.mjs';
 import { formatDoctorReport, runDoctor } from '../core/doctor.mjs';
 import { runPreToolHookStdin } from '../core/hook-router.mjs';
@@ -57,6 +63,7 @@ function printHelp() {
   aegis task status [--json] [--cwd <dir>]
   aegis task unlock [--cwd <dir>]
   aegis task verify [--staged] [--cmd <command>] [-- <command...>] [--cwd <dir>]
+  aegis baseline [--save | --shrink | --check] [--force] [--json] [--cwd <dir>]
   aegis learn [add] --title <title> [--reason <text>] [--lesson <text>] [--forbid <regex>] [--pair <A:B>] [--freeze <path>] [--domain <general|backend|frontend|collaboration|workflow>] [--global | --project] [--cwd <dir>] [--home <dir>]
   aegis learn list [--project | --global | --all] [--json] [--cwd <dir>] [--home <dir>]
   aegis learn promote <id> [--cwd <dir>] [--home <dir>]
@@ -216,6 +223,49 @@ async function main() {
 
     console.error(`未知 task 子命令: ${sub}`);
     process.exitCode = 2;
+    return;
+  }
+
+  if (cmd === 'baseline') {
+    const sub = positionals[1] || '';
+    if (flags.save || sub === 'save') {
+      const res = saveBaseline(cwd, { force: Boolean(flags.force) });
+      console.log(`[BASELINE SAVED] 已生成存量债务基线 ${res.baselinePath} (${res.count} 条历史项；只准缩减，严禁新增)`);
+      return;
+    }
+    if (flags.shrink || sub === 'shrink') {
+      const res = shrinkBaseline(cwd);
+      console.log(
+        `[BASELINE SHRUNK] 已清理存量债务基线: ${res.beforeCount} -> ${res.afterCount} (消减 ${res.removedCount} 项)`
+      );
+      return;
+    }
+    const candidates = scanWorkspaceBaselineCandidates(cwd);
+    const baselineSet = loadBaselineSet(cwd);
+    const unresolvedNew = candidates.filter((c) => !baselineSet.has(c.id));
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            baselineCount: baselineSet.size,
+            currentDebtCount: candidates.length,
+            newDebtOutsideBaseline: unresolvedNew,
+          },
+          null,
+          2
+        )
+      );
+    } else {
+      console.log(
+        `[BASELINE STATUS] 基线锁定 ${baselineSet.size} 项 | 当前存量 ${candidates.length} 项 | 基线外新增 ${unresolvedNew.length} 项`
+      );
+      for (const item of unresolvedNew.slice(0, 10)) {
+        console.warn(`  - ${item.sample}`);
+      }
+    }
+    if ((flags.check || sub === 'check') && unresolvedNew.length > 0) {
+      process.exitCode = 1;
+    }
     return;
   }
 

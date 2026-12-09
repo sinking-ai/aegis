@@ -3,10 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   extractCommitMessagesFromGitCommand,
+  tokenizeShellSegment,
   validateCommitMessage,
 } from './commit-check.mjs';
 import { DEFAULT_ARCH_CONFIG, scanArchitectureContent } from './arch-guard.mjs';
 import { loadGlobalCustomGuardrails } from './learn.mjs';
+import { redactSecrets, scanSecretsInText } from './secret-guard.mjs';
 import { getTaskScope, isPathAllowedByTaskScope } from './task-scope.mjs';
 
 export const DEFAULT_HOOK_CONFIG = Object.freeze({
@@ -21,22 +23,32 @@ export const DEFAULT_HOOK_CONFIG = Object.freeze({
   ],
 });
 
-const SECRET_PATTERNS = [
-  { name: 'OpenAI/Project API Key', regex: /sk-proj-[A-Za-z0-9_-]{20,}/ },
-  { name: 'Anthropic API Key', regex: /sk-ant-[A-Za-z0-9_-]{20,}/ },
-  { name: 'AWS Access Key ID', regex: /\bAKIA[0-9A-Z]{16}\b/ },
-  { name: 'Aliyun AccessKey ID', regex: /\bLTAI[A-Za-z0-9]{12,20}\b/ },
-  { name: 'Private Key Block', regex: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/ },
-];
+const PROTECTED_GUARDRAIL_EXACT = new Set([
+  '.guardrails.json',
+  'lefthook.yml',
+  '.lefthook.yml',
+  '.aegis/baseline.json',
+  'hooks.json',
+  '.claude/settings.json',
+  '.claude/settings.local.json',
+  '.codex/hooks.json',
+  '.codex/config.toml',
+]);
+
+const PROTECTED_GUARDRAIL_PREFIXES = ['.githooks/', '.git/hooks/', '.claude/hooks/', '.github/workflows/'];
 
 const ANTI_CHEAT_COMMANDS = [
   {
-    name: '禁止使用 --no-verify 或 -n 跳过 Git 提交门禁',
-    regex: /\bgit\s+commit\b[^;|&]*(?:\s--no-verify\b|\s-[a-df-zA-Z]*n\b)/,
+    name: '禁止篡改或绕过 Git core.hooksPath',
+    regex: /\bgit\b[^;|&]*(?:-c\s+core\.hooksPath\b|\bconfig\b[^;|&]*\bcore\.hooksPath\b)/,
   },
   {
-    name: '禁止通过环境变量关闭门禁钩子 (LEFTHOOK=0 / HUSKY=0 / AEGIS_SKIP=1)',
-    regex: /\b(?:LEFTHOOK|HUSKY)\s*=\s*0\b|\bAEGIS_SKIP\s*=\s*1\b/,
+    name: '禁止通过环境变量关闭门禁钩子 (LEFTHOOK=0 / HUSKY=0 / SKIP=... / AEGIS_SKIP=1)',
+    regex: /\b(?:LEFTHOOK|HUSKY)\s*=\s*0\b|\b(?:AEGIS_SKIP|PRE_COMMIT_ALLOW_NO_CONFIG)\s*=\s*1\b|(?:^|[\s;|&])SKIP\s*=\s*[^\s;|&]+/,
+  },
+  {
+    name: '禁止通过 Shell 命令删除或破坏护栏/钩子配置',
+    regex: /\b(?:rm|mv|chmod)\b[^;|&]*(?:\.githooks\b|\.git\/hooks\b|\.guardrails\.json\b|lefthook\.yml\b|\.aegis\/baseline\.json\b)/,
   },
 ];
 
@@ -58,15 +70,15 @@ const DANGEROUS_OSS_COMMANDS = [
 const DESTRUCTIVE_COMMANDS = [
   {
     name: '高危 Git 硬重置 (git reset --hard)',
-    regex: /\bgit\s+reset\s+--hard\b/,
+    regex: /\bgit\b[^;|&]*\breset\s+--hard\b/,
   },
   {
     name: '高危 Git 强制清理未跟踪文件 (git clean -f)',
-    regex: /\bgit\s+clean\s+-[a-zA-Z]*f/,
+    regex: /\bgit\b[^;|&]*\bclean\s+-[a-zA-Z]*f/,
   },
   {
-    name: '高危 Git 强推分支 (git push --force / -f)',
-    regex: /\bgit\s+push\b[^;|&]*(?:\s--force(?:-with-lease)?\b|\s-f\b)/,
+    name: '高危 Git 强推分支 (git push --force / -f / +refspec)',
+    regex: /\bgit\b[^;|&]*\bpush\b[^;|&]*(?:\s--force(?:-with-lease)?\b|\s-f\b|\s\+[A-Za-z0-9._/-]+)/,
   },
 ];
 
@@ -316,6 +328,145 @@ export function formatPreToolResponse(verdict, host) {
   return { decision: verdict.decision, reason: verdict.reason };
 }
 
+function isProtectedGuardrailFile(relPath) {
+  const norm = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
+  if (PROTECTED_GUARDRAIL_EXACT.has(norm)) return true;
+  return PROTECTED_GUARDRAIL_PREFIXES.some((p) => norm.startsWith(p));
+}
+
+function resolveRealRelative(targetPath, cwd) {
+  const relPath = normalizeRelative(targetPath, cwd);
+  const base = cwd || process.cwd();
+  const absTarget = path.isAbsolute(targetPath) ? path.normalize(targetPath) : path.resolve(base, targetPath);
+
+  let realRelPath = relPath;
+  let escapesRepo = false;
+  try {
+    const realBase = fs.realpathSync(base);
+    // Check dangling symlink leaf directly first
+    try {
+      const st = fs.lstatSync(absTarget);
+      if (st.isSymbolicLink()) {
+        const linkRaw = fs.readlinkSync(absTarget);
+        const resolvedLink = path.resolve(path.dirname(absTarget), linkRaw);
+        const parentReal = fs.existsSync(path.dirname(resolvedLink))
+          ? path.join(fs.realpathSync(path.dirname(resolvedLink)), path.basename(resolvedLink))
+          : resolvedLink;
+        const r = path.relative(realBase, parentReal).split(path.sep).join('/');
+        realRelPath = r;
+        escapesRepo = r.startsWith('..') || path.isAbsolute(r);
+        return { relPath, realRelPath, escapesRepo };
+      }
+    } catch {
+      // leaf does not exist yet; walk up to deepest existing ancestor
+    }
+
+    let cursor = absTarget;
+    const tail = [];
+    while (cursor && !fs.existsSync(cursor)) {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) break;
+      tail.unshift(path.basename(cursor));
+      cursor = parent;
+    }
+    if (cursor && fs.existsSync(cursor)) {
+      const resolvedReal = path.join(fs.realpathSync(cursor), ...tail);
+      const r = path.relative(realBase, resolvedReal).split(path.sep).join('/');
+      realRelPath = r;
+      escapesRepo = r.startsWith('..') || path.isAbsolute(r);
+    }
+  } catch {
+    // fallback to lexical relPath
+  }
+  return { relPath, realRelPath, escapesRepo };
+}
+
+function extractShellWriteTargets(cmd) {
+  const targets = [];
+  const segments = String(cmd || '').split(/(?:&&|\|\||;|\n)/);
+  for (const seg of segments) {
+    const redirRe = /(?:^|[^0-9&>=-])>>?\s*(['"]?)([^\s'";|&>=]+)\1/g;
+    let m;
+    while ((m = redirRe.exec(seg)) !== null) {
+      const t = m[2];
+      if (t && t !== '/dev/null' && !t.startsWith('&')) targets.push(t);
+    }
+    const teeRe = /\btee\s+(?:-a\s+)?(['"]?)([^\s'";|&]+)\1/g;
+    while ((m = teeRe.exec(seg)) !== null) {
+      if (m[2] && m[2] !== '/dev/null') targets.push(m[2]);
+    }
+    const inplaceRe = /\b(?:sed|perl)\s+[^;|&]*\s-i(?:[^\s]*)?\s+(?:'[^']*'\s+|"[^"]*"\s+)?(['"]?)([^\s'";|&]+)\1/g;
+    while ((m = inplaceRe.exec(seg)) !== null) {
+      if (m[2] && !m[2].startsWith('-')) targets.push(m[2]);
+    }
+    const tokens = tokenizeShellSegment(seg);
+    if (tokens.length >= 3 && (tokens[0] === 'cp' || tokens[0] === 'mv')) {
+      const nonFlagArgs = tokens.slice(1).filter((t) => !t.startsWith('-'));
+      if (nonFlagArgs.length >= 2) {
+        targets.push(nonFlagArgs[nonFlagArgs.length - 1]);
+      }
+    }
+  }
+  return Array.from(new Set(targets));
+}
+
+function checkGitCommandBypass(cmd, activeTaskScope) {
+  const segments = String(cmd || '').split(/(?:&&|\|\||;|\n)/);
+  for (const seg of segments) {
+    const tokens = tokenizeShellSegment(seg);
+    const gitIdx = tokens.findIndex((t) => t === 'git' || t.endsWith('/git'));
+    if (gitIdx === -1) continue;
+
+    let subIdx = -1;
+    let skipNext = false;
+    for (let i = gitIdx + 1; i < tokens.length; i++) {
+      if (skipNext) {
+        skipNext = false;
+        continue;
+      }
+      const tok = tokens[i];
+      if (tok === '-C' || tok === '-c' || tok === '--git-dir' || tok === '--work-tree') {
+        skipNext = true;
+        continue;
+      }
+      if (tok.startsWith('-')) continue;
+      subIdx = i;
+      break;
+    }
+    if (subIdx === -1) continue;
+    const subCmd = tokens[subIdx];
+    const subArgs = tokens.slice(subIdx + 1);
+
+    if (subCmd === 'commit') {
+      let skipMsgVal = false;
+      for (const a of subArgs) {
+        if (skipMsgVal) {
+          skipMsgVal = false;
+          continue;
+        }
+        if (a === '-m' || a === '--message' || a === '-F' || a === '--file') {
+          skipMsgVal = true;
+          continue;
+        }
+        if (a.startsWith('--message=') || a.startsWith('--file=')) continue;
+        if (a === '--no-verify' || /^-[a-zA-Z]*n[a-zA-Z]*$/.test(a)) {
+          return '[aegis 防作弊门禁] 禁止使用 --no-verify 或 -n 跳过 Git 提交门禁';
+        }
+        if (a === '--all' || /^-[a-zA-Z]*a[a-zA-Z]*$/.test(a)) {
+          return '[aegis 暂存纪律门禁] 禁止使用 git commit -a/-am 一锅端自动暂存提交；请先按文件精准 git add <files> 并通过 aegis check --staged。';
+        }
+      }
+    }
+
+    if (subCmd === 'add' && activeTaskScope) {
+      if (subArgs.some((a) => a === '.' || a === '-A' || a === '--all' || a === '*')) {
+        return `[aegis 任务范围锁] 当前任务处于 allowed_paths 锁定状态，禁止 git add . / -A 盲目全量暂存，请仅 git add 授权路径内的文件 (${activeTaskScope.allowedPaths.join(', ')})。`;
+      }
+    }
+  }
+  return null;
+}
+
 export function evaluatePreToolHook(rawOrObj, options = {}) {
   try {
     let payload = rawOrObj;
@@ -323,7 +474,15 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
       if (!rawOrObj.trim()) {
         return { decision: 'allow', host: 'antigravity' };
       }
-      payload = JSON.parse(rawOrObj);
+      try {
+        payload = JSON.parse(rawOrObj);
+      } catch {
+        return {
+          decision: 'force_ask',
+          host: 'antigravity',
+          reason: '[aegis 钩子安全兜底] PreToolUse 收到无法解析的异常 JSON 载荷，为防 Fail-Open 绕过请人工确认。',
+        };
+      }
     }
     if (!payload || typeof payload !== 'object') {
       return { decision: 'allow', host: 'antigravity' };
@@ -363,6 +522,7 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
     const { edits, commands } = extractEditsAndCommands(toolName, args, cwd);
     const repoCfgForCommands =
       commands.length > 0 ? loadRepoGuardrailsConfig(cwd, { homeDir: options.homeDir }) : null;
+    const activeTaskScopeForCommands = commands.length > 0 ? getTaskScope(cwd) : null;
 
     for (const cmd of commands) {
       if (isReadOnlyMode) {
@@ -397,7 +557,16 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
         }
       }
 
-      if (/\bgit\s+commit\b/.test(cmd)) {
+      const gitBypassReason = checkGitCommandBypass(cmd, activeTaskScopeForCommands);
+      if (gitBypassReason) {
+        return {
+          decision: 'deny',
+          host,
+          reason: gitBypassReason,
+        };
+      }
+
+      if (/\bgit\b[^;|&]*\bcommit\b/.test(cmd)) {
         const inlineMsg = extractCommitMessagesFromGitCommand(cmd);
         if (inlineMsg !== null) {
           const msgCheck = validateCommitMessage(inlineMsg, repoCfgForCommands?.commit || {});
@@ -406,6 +575,53 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
               decision: 'deny',
               host,
               reason: `[aegis 提交规范门禁] ${msgCheck.errors.join('；')}`,
+            };
+          }
+        }
+      }
+
+      const shellTargets = extractShellWriteTargets(cmd);
+      for (const rawTarget of shellTargets) {
+        const { relPath: sRel, realRelPath: sReal, escapesRepo } = resolveRealRelative(rawTarget, cwd);
+        for (const copyPat of repoCfgForCommands?.forbidCopyPatterns || []) {
+          if (path.basename(sRel).includes(copyPat)) {
+            return {
+              decision: 'deny',
+              host,
+              reason: `[aegis 反拷贝红线] Shell 命令禁止写入复制粘贴型文件 (${copyPat}): ${sRel}`,
+            };
+          }
+        }
+        for (const frozen of repoCfgForCommands?.frozenPaths || []) {
+          if (matchesPrefixOrSegment(sRel, frozen) || matchesPrefixOrSegment(sReal, frozen)) {
+            return {
+              decision: 'deny',
+              host,
+              reason: `[aegis Shell 旁路拦截] 禁止通过 Shell 命令写入冻结路径 (${frozen}): ${sRel}`,
+            };
+          }
+        }
+        if (isProtectedGuardrailFile(sRel) || isProtectedGuardrailFile(sReal)) {
+          return {
+            decision: 'deny',
+            host,
+            reason: `[aegis 护栏自保护] 禁止通过 Shell 命令篡改工程门禁/钩子配置: ${sRel}`,
+          };
+        }
+        if (activeTaskScopeForCommands) {
+          if (escapesRepo) {
+            return {
+              decision: 'deny',
+              host,
+              reason: `[aegis 软链逃逸拦截] Shell 目标路径越过仓库软链边界: ${sRel} -> ${sReal}`,
+            };
+          }
+          const sv = isPathAllowedByTaskScope(sReal, activeTaskScopeForCommands);
+          if (!sv.allowed) {
+            return {
+              decision: 'deny',
+              host,
+              reason: `[aegis Shell 旁路拦截] ${sv.reason}: ${sRel}`,
             };
           }
         }
@@ -437,7 +653,7 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
     for (const edit of edits) {
       const editCwd = edit.cwd || cwd;
       const cfg = loadRepoGuardrailsConfig(editCwd, { homeDir: options.homeDir });
-      const relPath = normalizeRelative(edit.filePath, editCwd);
+      const { relPath, realRelPath, escapesRepo } = resolveRealRelative(edit.filePath, editCwd);
 
       for (const copyPat of cfg.forbidCopyPatterns) {
         if (path.basename(relPath).includes(copyPat)) {
@@ -450,17 +666,24 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
       }
 
       for (const frozen of cfg.frozenPaths) {
-        if (matchesPrefixOrSegment(relPath, frozen)) {
+        if (matchesPrefixOrSegment(relPath, frozen) || matchesPrefixOrSegment(realRelPath, frozen)) {
           return {
             decision: 'deny',
             host,
-            reason: `[aegis 路径冻结锁] 禁止写入受保护的冻结路径 (${frozen}): ${relPath}`,
+            reason: `[aegis 路径冻结锁] 禁止写入受保护的冻结路径 (${frozen}): ${relPath}${realRelPath !== relPath ? ` (真实路径: ${realRelPath})` : ''}`,
           };
         }
       }
 
       const taskScope = getTaskScope(editCwd);
-      const scopeVerdict = isPathAllowedByTaskScope(relPath, taskScope);
+      if (taskScope && escapesRepo) {
+        return {
+          decision: 'deny',
+          host,
+          reason: `[aegis 软链逃逸拦截] 禁止在任务锁定期间通过软链或相对路径写入仓库外: ${relPath} -> ${realRelPath}`,
+        };
+      }
+      const scopeVerdict = isPathAllowedByTaskScope(realRelPath, taskScope);
       if (!scopeVerdict.allowed) {
         return {
           decision: 'deny',
@@ -469,20 +692,32 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
         };
       }
 
+      if (isProtectedGuardrailFile(relPath) || isProtectedGuardrailFile(realRelPath)) {
+        if (process.env.AEGIS_SUBAGENT_LOCK === '1') {
+          return {
+            decision: 'deny',
+            host,
+            reason: `[aegis 护栏自保护] 受限子代理严禁修改工程门禁/钩子配置文件: ${relPath}`,
+          };
+        }
+        askReason = `[aegis 护栏自保护] 正在修改工程门禁/钩子/CI 配置文件 ${relPath}，严禁 AI 私自削弱护栏，请用户确认是否授权修改。`;
+      }
+
       if (edit.newContent) {
-        for (const sec of SECRET_PATTERNS) {
-          if (sec.regex.test(edit.newContent)) {
-            return {
-              decision: 'deny',
-              host,
-              reason: `[aegis 密钥防泄漏] 检测到写入内容包含疑似明文 ${sec.name}，已硬拦截: ${relPath}`,
-            };
-          }
+        const secretFindings = scanSecretsInText(edit.newContent, { relPath });
+        if (secretFindings.length > 0) {
+          const first = secretFindings[0];
+          return {
+            decision: 'deny',
+            host,
+            reason: `[aegis 密钥防泄漏] 检测到写入内容包含疑似明文 ${first.ruleName} (${first.matchPreview})，已硬拦截并脱敏: ${relPath}`,
+          };
         }
 
         if (cfg.projectScope !== 'frontend' && cfg.backendEnabled && cfg.architecture?.enabled !== false) {
           const archErrors = scanArchitectureContent(relPath, edit.newContent, cfg.architecture, {
             isSnippet: true,
+            cwd: editCwd,
           });
           if (archErrors.length > 0) {
             return {
@@ -500,7 +735,7 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
               return {
                 decision: 'deny',
                 host,
-                reason: `[aegis 自进化经验拦截 ${rule.id}] ${rule.title}: ${rule.reason}`,
+                reason: `[aegis 自进化经验拦截 ${rule.id}] ${rule.title}: ${redactSecrets(rule.reason)}`,
               };
             }
           } catch {

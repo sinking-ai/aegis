@@ -2,13 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { canUseMacSandboxExec, OFFLINE_ENV, whichSync } from './offline-runner.mjs';
-
-const SECRET_CHECK_PATTERNS = [
-  { label: 'sk-proj-* 明文密钥', regex: /sk-proj-[A-Za-z0-9_-]{12,}/ },
-  { label: 'sk-ant-* 明文密钥', regex: /sk-ant-[A-Za-z0-9_-]{12,}/ },
-  { label: 'AKIA* AWS 密钥', regex: /\bAKIA[0-9A-Z]{16}\b/ },
-  { label: 'LTAI* 阿里云密钥', regex: /\bLTAI[A-Za-z0-9]{12,20}\b/ },
-];
+import { scanSecretsInText } from './secret-guard.mjs';
 
 const OSS_CLI_LIST = [
   { name: 'node', required: true },
@@ -27,14 +21,15 @@ const OSS_CLI_LIST = [
 function checkFileSafeFindings(filePath, findings) {
   if (!fs.existsSync(filePath)) return;
   const content = fs.readFileSync(filePath, 'utf8');
-  for (const pat of SECRET_CHECK_PATTERNS) {
-    if (pat.regex.test(content)) {
-      findings.push({
-        severity: 'HIGH',
-        file: filePath,
-        message: `检测到 ${pat.label}（已自动脱敏，不输出原文），建议迁入系统环境变量或受限凭据文件`,
-      });
-    }
+  const seenTypes = new Set();
+  for (const sf of scanSecretsInText(content, { relPath: filePath })) {
+    if (seenTypes.has(sf.ruleName)) continue;
+    seenTypes.add(sf.ruleName);
+    findings.push({
+      severity: 'HIGH',
+      file: filePath,
+      message: `检测到 ${sf.ruleName}（${sf.matchPreview}，已自动脱敏），建议迁入系统环境变量或受限凭据文件`,
+    });
   }
   if (/npx(?:"|\s)+-y(?:"|\s)+[^"\n]*@latest/i.test(content)) {
     findings.push({

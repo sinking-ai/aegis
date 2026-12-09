@@ -58,7 +58,7 @@ const MIXED_REFACTOR_REGEX =
 /**
  * Tokenizes shell-style arguments from a command segment while preserving quotes.
  */
-function tokenizeShellSegment(segment) {
+export function tokenizeShellSegment(segment) {
   const tokens = [];
   let current = '';
   let quote = null;
