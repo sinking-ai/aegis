@@ -69,11 +69,6 @@
   },
   "pairedSync": [],
   "forbidCodePatterns": [
-    "username\\s*===\\s*['\"]admin['\"]",
-    "sk-proj-[A-Za-z0-9_-]{20,}",
-    "sk-ant-[A-Za-z0-9_-]{20,}",
-    "AKIA[0-9A-Z]{16}",
-    "LTAI[A-Za-z0-9]{12,20}",
-    "-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"
+    "username\\s*===\\s*['\"]admin['\"]"
   ]
 }

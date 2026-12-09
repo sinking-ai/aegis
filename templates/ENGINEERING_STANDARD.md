@@ -711,11 +711,13 @@ flowchart TD
 ├── bin/
 │   └── aegis.mjs                # 全局统一 CLI 入口（软链至 ~/.local/bin/aegis）
 ├── core/
-│   ├── hook-router.mjs          # 多协议自适应 PreToolUse 拦截器（写前硬拦 + 动态任务范围锁 + 整洁架构 + 提交报文）
-│   ├── arch-guard.mjs           # 零依赖整洁架构向内依赖与跨模块隔离守卫（domain/ports/usecase 禁引 ORM/框架/配置）
+│   ├── hook-router.mjs          # 多协议自适应 PreToolUse 拦截器（写前硬拦 + 护栏自保护 + 软链/Shell旁路防御 + 提交报文）
+│   ├── arch-guard.mjs           # 零依赖整洁架构向内依赖守卫（含 tsconfig/go.mod 别名解析与跨文件循环依赖检测）
 │   ├── task-scope.mjs           # 任务级 allowed_paths 动态写前物理锁 & Diff 绑定实测通过凭据 (.git/.aegis-verify.json)
+│   ├── secret-guard.mjs         # 12 类密钥与凭据 URI 脱敏扫描器（反占位符误报 + 全程 REDACTED 不回显原文）
+│   ├── baseline.mjs             # 存量债务棘轮引擎（.aegis/baseline.json：老债豁免、严拦新增、只准 shrink 缩减）
 │   ├── commit-check.mjs         # Conventional Commits 格式、反敷衍水词与重构/修复混提物理校验引擎
-│   ├── verify-guardrails.mjs    # 零依赖分端红线引擎（任务边界 + 整洁架构 + 通用 + 后端SQL/锁 + 前端 + 实测凭据）
+│   ├── verify-guardrails.mjs    # 零依赖分端门禁（锁文件/二进制豁免 + 边界/架构/循坏/密钥/提示词注入 + 基线过滤）
 │   ├── offline-runner.mjs       # macOS sandbox-exec / Linux unshare 内核级物理断网沙盒执行器
 │   ├── review-pack.mjs          # 提取适配卡 + git diff + 调用链定位 + 签发/校验审查哈希戳 (.git/.aegis-stamp)
 │   ├── learn.mjs                # 双层自进化经验沉淀（仓内 .aegis/ + 全局 ~/.aegis/custom/，升级不丢）
@@ -744,6 +746,7 @@ flowchart TD
 | **`aegis check [--staged]`** | Agent 完工前 & `pre-commit` | 按 `projectScope` 运行 `0` 依赖分端红线引擎（通用冲突/断点/密钥 + 后端/前端分端规则 + 已沉淀 `0-Token` 红线），并在内核断网沙盒里并行调度本机已装的 `gitleaks`、`ast-grep`、`squawk`、`ruff`。 |
 | **`aegis check-commit`** | `PreToolUse` & `commit-msg` 钩子 | 物理核验 `<type>(<scope>): <subject>` 格式、标题 `<= 72` 字符、拦截 `fix bug` / `update` / `wip` 等敷衍水词，以及拦截 `refactor` 夹带 `fix` 混提。 |
 | **`aegis task lock / verify / unlock`** | 拆单开工、实测验收、提交后 | 按本次拆单 `allowed_paths` 激活 `.git/.aegis-task-scope.json` 写前物理锁（防止子代理/主代理越界改隔壁模块），并将实测通过的测试退出码与命令绑定到当前 Diff 哈希（`.git/.aegis-verify.json`）。 |
+| **`aegis baseline --save / --shrink`** | 老项目接入与清债重构后 | 将存量超长巨石与历史架构违规固化进 `.aegis/baseline.json`（老债豁免但严禁任何新增违规；清债后只能用 `--shrink` 缩减，拒绝膨胀）。 |
 | **`aegis learn [add\|list\|promote\|remove]`** | 纠偏后或审查复盘时（人或 `aegis-learn` 技能触发） | 把新踩的坑与反模式沉淀到项目级（`.aegis/` + `.guardrails.json`）或全局级（`~/.aegis/custom/`），并优先编译为 `PreToolUse` + `aegis check` 的 **`0-Token` 物理拦截**（支持从单项目一键 `promote` 到全局）。 |
 | **`aegis review [--stamp]`** | 编码完成准备交付前 | 自动打包“项目适配卡 + `git diff` + 上下游调用链线索”交给独立只读 `code-auditor`；输出 `APPROVED (0 Blocker)` 时按当前暂存区 Diff 哈希在 `.git/.aegis-stamp` 盖章——开启严格模式后，**没过独立审查或审后又偷改过代码，物理禁止 `git commit`**。 |
 | **`aegis doctor`** | 日常排障与环境巡检 | 一键检查三端 Agent 配置是否漂移、本机配置有无明文密钥或高危 `npx -y @latest` 远程 MCP，并在断网沙盒内实测所有开源检查 CLI 确认 `0` 外联。 |
