@@ -15,7 +15,7 @@
   <a href="./LICENSE"><img src="./assets/badges/license.svg" width="84" height="20" alt="license MIT" /></a>
 </p>
 
-[简体中文](./README.md) · English · [Quick Start](#1-quick-start) · [Why Prompts Fail](#2-how-it-works-why-prompt-only-rules-fail) · [Core Subsystems](#3-deep-dive-seven-core-subsystems) · [Stacks & Workflows](#4-stack-separation-task-breakdown--sops) · [Playbooks](#5-four-practical-playbooks) · [CLI & Config](#6-cli-reference-guardrailsjson-dictionary--api) · [Comparison](#7-ecosystem-comparison) · [FAQ](#8-frequently-asked-questions)
+[简体中文](./README.md) · English · [Quick Start](#1-quick-start) · [Why Prompts Fail](#2-how-it-works-why-prompt-only-rules-fail) · [Core Subsystems](#3-deep-dive-eight-core-subsystems) · [Stacks & Workflows](#4-stack-separation-task-breakdown--sops) · [Playbooks](#5-four-practical-playbooks) · [CLI & Config](#6-cli-reference-guardrailsjson-dictionary--api) · [Comparison](#7-ecosystem-comparison) · [FAQ](#8-frequently-asked-questions)
 
 </div>
 
@@ -25,7 +25,7 @@
 
 | Pre-Write Block Latency | Runtime Deps & Schema Tax | Secrets & Debt Ratchet | Multi-Host & Git/CI Support |
 | :---: | :---: | :---: | :---: |
-| **`< 5 ms`**<br><sub>Edits · Symlinks · Shell side-doors</sub> | **`0` Deps · `0` Token**<br><sub>Zero `npm` packages · No MCP overhead</sub> | **`12` Secret Rules + `Baseline`**<br><sub>Always REDACTED · Shrink-only debt</sub> | **`4+` Environments**<br><sub>Antigravity · Claude · Codex · Git/CI</sub> |
+| **`< 5 ms`**<br><sub>Edits · Symlinks · Shell side-doors</sub> | **`0` Deps · `0` Token**<br><sub>Zero `npm` packages · No MCP overhead</sub> | **`12` Secret Rules + `Baseline`**<br><sub>Always REDACTED · Shrink-only debt</sub> | **`15+` Agents & CI**<br><sub>Antigravity · Claude · Pi · DSH · Qwen · Cline</sub> |
 
 <p align="center">
   <img src="./assets/showcase-en.svg" alt="Before vs. After Aegis Engineering Harness" width="100%" />
@@ -168,7 +168,7 @@ $ aegis task unlock
 
 ---
 
-## 3. Deep Dive: Seven Core Subsystems
+## 3. Deep Dive: Eight Core Subsystems
 
 <p align="center">
   <img src="./assets/architecture-en.svg" alt="Aegis 4-Layer Physical Harness & Self-Evolution Architecture" width="100%" />
@@ -176,7 +176,7 @@ $ aegis task unlock
 
 ### 3.1 Multi-Protocol Anti-Bypass `PreToolUse` Firewall ([hook-router.mjs](./core/hook-router.mjs))
 
-Evaluates tool payloads from Antigravity (`edit_file`, `write_file`, `mcp_agy-fast_fast_apply_edits`, `run_command`, `mcp_agy-fast_fast_run_checks`), Claude Code (`Edit`, `Write`, `MultiEdit`, `Bash`), and Codex CLI with **5 hardening defenses**:
+Evaluates tool payloads from Antigravity (`edit_file`, `write_file`, `mcp_agy-fast_fast_apply_edits`, `run_command`, `mcp_agy-fast_fast_run_checks`), Claude Code / Codex / Qwen Code / CodeBuddy / Qoder / iFlow (`Edit`, `Write`, `MultiEdit`, `Bash`), Gemini CLI (`BeforeTool`), Cline (`PreToolUse` + `replace_in_file` `SEARCH/REPLACE`), and Kimi Code CLI (`exit code 2`) with **5 hardening defenses**:
 1. **Guardrail Self-Protection**: Prompts (`force_ask`)—or hard-denies under `AEGIS_SUBAGENT_LOCK=1`—any edit to `.guardrails.json`, `lefthook.yml`, `.githooks/`, `.git/hooks/`, `.aegis/baseline.json`, `.claude/settings.json`, `.codex/hooks.json`, or `.github/workflows/`; blocks `SKIP=...`, `git -c core.hooksPath=...`, and shell deletion of hooks.
 2. **Symlink Traversal Resolution**: Resolves symlinks via `realpathSync` / `readlinkSync` (including dangling links and uncreated leaf paths) before checking `frozenPaths` and `taskScope`.
 3. **Shell Write Side-Door Defense**: Extracts write targets from `>`, `>>`, `tee`, `sed -i` / `perl -i`, `cp`, and `mv` (safely ignoring `>=`, `=>`, `/dev/null`) and validates them against freeze locks, copies, guardrail configs, and `taskScope`.
@@ -229,6 +229,14 @@ Stops context drift across **fresh windows**, **pre-existing legacy conversation
 - **Stateful `PreInvocation` / `UserPromptSubmit` Pulse**: Tracks per-conversation invocation/step state in `.git/.aegis-sessions/`. Leaves normal short turns untouched (**0 token overhead**, preserving prompt cache) while automatically firing when: (1) an uninitialized historical chat wakes up, (2) context compaction shrinks `initialNumSteps`, (3) `task lock` or `handoff` changes, or (4) every `12` invocations / `40` steps.
 - **Loop-Proof `Stop` Completion Gate**: Scans tracked and **untracked new files** on turn end; blocks delivery (`decision: "continue"` / `"block"`) if violations or missing `requireVerifiedTest` proof remain, while immediately allowing pure Q&A sessions, `continuationActive: true` / `stop_hook_active: true`, and `USER_CANCELED`.
 - **`aegis handoff` Capsule**: Saves redacted branch/dirty/lock/next-step state inside `.git/.aegis-handoff.*` (zero `git status` clutter, optional `--shared` `.aegis/HANDOFF.md`) for seamless window switches and `/compact` transitions.
+
+### 3.8 Universal 4-Channel Multi-Agent Adapters ([agent-adapters.mjs](./core/agent-adapters.mjs))
+
+Covers 15+ international and Chinese AI coding agents through four zero-bloat channels without duplicating standards or polluting clean machines:
+- **1. 5-Dialect JSON Hook Router**: `--protocol auto|antigravity|claude|gemini|cline` normalizes file-write tools, shell commands, and `SEARCH/REPLACE` diffs.
+- **2. In-Process `< 0.5 ms` Native Bridges**: `createPiExtension` (Pi Agent `pi-coding-agent`), `createDshPlugin` (DeepSeek Harness `DSH` Cordis `tools/pre-execute`), and `createOpenCodePlugin` (OpenCode `tool.execute.before` + `session.*`) block violations directly in-process.
+- **3. POSIX `stderr` + `Exit Code 2` Channel**: `--protocol exit2` integrates Kimi Code CLI and custom shell harness wrappers.
+- **4. Single-Source Repo `AGENTS.md` Thin Pointers + `.aider.conf.yml` / `.githooks`**: `aegis init --adapters auto` emits lean pointers for Trae, Qoder, Tongyi Lingma, CodeBuddy, Comate, Cursor, Windsurf, Cline, Roo Code, and Aider without duplicating the rule body.
 
 ---
 
@@ -398,4 +406,4 @@ npm pack --dry-run                             # Verify zero-dep tarball content
 
 ## License
 
-[MIT](./LICENSE) · See [CONTRIBUTING.md](./CONTRIBUTING.md) and [SECURITY.md](./SECURITY.md).
+[MIT](./LICENSE) · See [CHANGELOG.md](./CHANGELOG.md), [CONTRIBUTING.md](./CONTRIBUTING.md), and [SECURITY.md](./SECURITY.md).

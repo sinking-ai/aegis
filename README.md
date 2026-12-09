@@ -15,7 +15,7 @@
   <a href="./LICENSE"><img src="./assets/badges/license.svg" width="84" height="20" alt="license MIT" /></a>
 </p>
 
-简体中文 · [English](./README.en.md) · [快速开始](#一快速开始) · [工作原理与拦截实录](#二工作原理为什么光写提示词必然失效) · [七大核心子系统](#三七大核心子系统深度拆解) · [工作流与分端标准](#四前后端物理分离接单拆单与三大工作流-sop) · [四大实战手册](#五四大实战场景完整操作手册) · [命令与配置字典](#六cli-命令全集guardrailsjson-字典与编程接口) · [同类开源对比](#七同类开源方案横向对比) · [FAQ](#八常见问题与工程边界faq)
+简体中文 · [English](./README.en.md) · [快速开始](#一快速开始) · [工作原理与拦截实录](#二工作原理为什么光写提示词必然失效) · [八大核心子系统](#三八大核心子系统深度拆解) · [工作流与分端标准](#四前后端物理分离接单拆单与三大工作流-sop) · [四大实战手册](#五四大实战场景完整操作手册) · [命令与配置字典](#六cli-命令全集guardrailsjson-字典与编程接口) · [同类开源对比](#七同类开源方案横向对比) · [FAQ](#八常见问题与工程边界faq)
 
 </div>
 
@@ -25,7 +25,7 @@
 
 | 写前硬拦截延迟 | 运行依赖与上下文底座税 | 凭据脱敏与架构守卫 | 多宿主与团队 CI 覆盖 |
 | :---: | :---: | :---: | :---: |
-| **`< 5 ms`**<br><sub>覆盖写工具 · 软链穿透 · Shell 旁路</sub> | **`0` 依赖 · `0` Token 税**<br><sub>零 `npm` 外部包 · 无常驻 MCP Schema</sub> | **`12` 类密钥 + `Baseline` 棘轮**<br><sub>全程脱敏不回显 · 旧债只减不增</sub> | **`4+` 端全适配**<br><sub>Antigravity · Claude · Codex · Git/CI</sub> |
+| **`< 5 ms`**<br><sub>覆盖写工具 · 软链穿透 · Shell 旁路</sub> | **`0` 依赖 · `0` Token 税**<br><sub>零 `npm` 外部包 · 无常驻 MCP Schema</sub> | **`12` 类密钥 + `Baseline` 棘轮**<br><sub>全程脱敏不回显 · 旧债只减不增</sub> | **`15+` 国内外 Agent**<br><sub>Antigravity · Claude · Pi · DSH · Qwen · Trae</sub> |
 
 <p align="center">
   <img src="./assets/showcase-zh.svg" alt="Aegis 开启前后工程治理对比图" width="100%" />
@@ -178,7 +178,7 @@ $ aegis task unlock
 
 ---
 
-## 三、七大核心子系统深度拆解
+## 三、八大核心子系统深度拆解
 
 <p align="center">
   <img src="./assets/architecture-zh.svg" alt="Aegis 四道纵深防线与双层自进化系统架构图" width="100%" />
@@ -186,7 +186,7 @@ $ aegis task unlock
 
 ### 3.1 多协议 `PreToolUse` 写前抗绕过防火墙（[hook-router.mjs](./core/hook-router.mjs)）
 
-单一 `stdin -> stdout` 引擎同时识别 **Google Antigravity**（`edit_file`、`write_file`、`mcp_agy-fast_fast_apply_edits`、`call_mcp_tool`、`run_command`、`mcp_agy-fast_fast_run_checks`）、**Claude Code**（`Edit`、`Write`、`MultiEdit`、`Bash`）与 **Codex CLI** 协议格式，并内置 **5 重抗绕过防御**（专门针对真实开源护栏的常见漏洞设计）：
+单一 `stdin -> stdout` 引擎同时识别 **Google Antigravity**（`edit_file`、`write_file`、`mcp_agy-fast_fast_apply_edits`、`call_mcp_tool`、`run_command`、`mcp_agy-fast_fast_run_checks`）、**Claude Code / Codex / Qwen Code / CodeBuddy / Qoder / iFlow**（`Edit`、`Write`、`MultiEdit`、`Bash`）、**Gemini CLI**（`BeforeTool`）、**Cline**（`PreToolUse` + `replace_in_file` `SEARCH/REPLACE`）与 **Kimi Code CLI**（`exit code 2`）协议格式，并内置 **5 重抗绕过防御**（专门针对真实开源护栏的常见漏洞设计）：
 
 1. **护栏自保护（Protect the Protection Layer）**：修改 `.guardrails.json`、`lefthook.yml`、`.githooks/`、`.git/hooks/`、`.aegis/baseline.json`、`hooks.json`、`.claude/settings.json`、`.codex/hooks.json`、`.github/workflows/` 时强制弹窗人工审批（`force_ask`），若处于 `AEGIS_SUBAGENT_LOCK=1` 或只读模式下直接 `deny`；Shell 删改上述文件或运行 `SKIP=...` / `git -c core.hooksPath=...` 直接硬拦截。
 2. **软链真实路径穿透（Symlink Traversal Defense）**：即使目标文件尚未创建或为悬空软链，也会回溯 `fs.realpathSync` / `fs.lstatSync` + `fs.readlinkSync` 解析真实磁盘路径——堵死“在白名单目录放一个指向 `legacy/` 的软链绕过写检查”的后门。
@@ -256,6 +256,14 @@ $ aegis task unlock
 - **`PreInvocation` / `UserPromptSubmit` 低频脉冲重锚**：按 `conversationId` / `session_id` 在 `.git/.aegis-sessions/` 追踪步数——Turn 1 `SessionStart` 后绝不重复注入、常规短轮次保持 **0 注入**（保护 Prefix Cache 不碎）；仅在 **历史老对话首次发言**、**发生上下文压缩（`initialNumSteps` 回落或 `/compact`）**、**外部变更了任务锁/交接单** 或 **连续满 `>= 12` 轮（`>= 40` 步）** 时，脉冲重锚一段约 `850 B` 的迷你防忘提示。
 - **`Stop` 完工防漏检门禁**：模型准备停手交付时毫秒级校验工作区（含 **尚未 `git add` 的未跟踪新建文件**）：若本轮确实改过代码且存在红线违规或缺失 `requireVerifiedTest` 实测凭据，物理返回 `decision: "continue"`（Claude Code 返回 `"block"`）逼回循环补测修复；纯问答未改代码、`continuationActive: true` / `stop_hook_active: true` 或 `USER_CANCELED` 立即放行，绝不误伤、绝不死循环。
 - **`aegis handoff` 跨窗口进度胶囊**：运行 `aegis handoff save --summary "..." --done "..." --next "..."` 将分支、脏文件快照、任务锁、测试凭据与脱敏后（`****[REDACTED]`）的交接计划写入 `.git/.aegis-handoff.*`（零工作区 `git status` 污染；可选 `--shared` 同步写入 `.aegis/HANDOFF.md`），新窗口或压缩恢复后无缝衔接。
+
+### 3.8 国内外 15+ Agent 四通道通用适配器（[agent-adapters.mjs](./core/agent-adapters.mjs)）
+
+用四条零膨胀通道覆盖主流国内外 Agent，不重复拷贝规范正文、不在未装工具的机器上乱建目录：
+- **① 多方言 JSON Hook CLI**：`--protocol auto|antigravity|claude|gemini|cline` 自动归一化写工具与 `SEARCH/REPLACE` 增量块。
+- **② 进程内 `< 0.5 ms` 原生插件桥**：提供 `createPiExtension`（Pi Agent `pi-coding-agent`）、`createDshPlugin`（DeepSeek Harness `DSH` Cordis `tools/pre-execute`）与 `createOpenCodePlugin`（OpenCode `tool.execute.before` + `session.*`），无需每次起子进程即可完成物理拦截。
+- **③ POSIX `stderr` + `Exit Code 2` 通道**：`--protocol exit2` 适配 Kimi Code CLI 及自定义 Shell Harness 包装脚本。
+- **④ 仓内单源 `AGENTS.md` 薄指针 + `.aider.conf.yml` / `.githooks`**：`aegis init --adapters auto` 按需为 Trae、Qoder、通义灵码、腾讯 CodeBuddy、百度 Comate、Cursor、Windsurf、Cline、Roo Code、Aider 生成薄指针，始终以根 `AGENTS.md` 为唯一真相源。
 
 ---
 
@@ -546,7 +554,8 @@ aegis/
 ├── assets/                            # 【离线视觉资产】本地 SVG Logo、徽章、对比图与系统架构全景图
 ├── plugin.json & hooks.json           # 【原生插件壳】Antigravity 开箱挂载描述
 ├── rules/ & agents/ & skills/         # 【原生插件资产】全局规则、code-auditor 审查官及三大技能
-└── test/aegis.test.mjs                # 【全链路自测】15 组集成与对抗性绕过测试套件
+└── test/                              # 【全链路自测】21 组集成、多宿主、防失忆与对抗绕过测试套件
+    ├── aegis.test.mjs                 #   ├── 15 组核心拦截、架构、脱敏密钥、基线与抗绕过测试套件
     ├── session-memory.test.mjs        #   ├── 3 组防失忆生命周期钩子与跨窗口交接测试套件
     └── multi-agent.test.mjs           #   └── 3 组国内外 15+ Agent 协议与进程内扩展测试套件
 ```
@@ -565,4 +574,4 @@ npm pack --dry-run                                     # 核验零运行时依�
 
 ## License
 
-[MIT](./LICENSE) · 欢迎阅读 [CONTRIBUTING.md](./CONTRIBUTING.md) 与 [SECURITY.md](./SECURITY.md) 参与共建。
+[MIT](./LICENSE) · 版本演进见 [CHANGELOG.md](./CHANGELOG.md) · 欢迎阅读 [CONTRIBUTING.md](./CONTRIBUTING.md) 与 [SECURITY.md](./SECURITY.md) 参与共建。

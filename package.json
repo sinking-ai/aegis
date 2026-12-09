@@ -1,7 +1,7 @@
 {
   "name": "aegis-guard",
   "version": "1.4.0",
-  "description": "Zero-dependency, kernel-offline AI coding guardrails, anti-amnesia lifecycle hooks, multi-protocol PreToolUse blocker, and read-only code review kit for Google Antigravity, Claude Code, and Codex CLI.",
+  "description": "Zero-dependency, kernel-offline AI coding guardrails, anti-amnesia lifecycle hooks, Clean Architecture & PreToolUse firewall, and read-only code review kit for Antigravity, Claude Code, Codex, Pi Agent, DeepSeek Harness, OpenCode, Gemini CLI, Qwen, CodeBuddy, Kimi, Cline, Trae & 15+ agents.",
   "type": "module",
   "main": "./index.mjs",
   "exports": {
@@ -29,6 +29,7 @@
     "install.ps1",
     "README.md",
     "README.en.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
@@ -46,7 +47,18 @@
     "codex",
     "git-hooks",
     "offline",
-    "ast-grep"
+    "ast-grep",
+    "clean-architecture",
+    "pi-coding-agent",
+    "deepseek",
+    "opencode",
+    "gemini-cli",
+    "qwen-code",
+    "codebuddy",
+    "kimi",
+    "cline",
+    "trae",
+    "aider"
   ],
   "license": "MIT",
   "repository": {

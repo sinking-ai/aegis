@@ -10,7 +10,8 @@ Thank you for contributing to **Aegis**!
 
 ## Local Development & Testing
 ```bash
-node --test ./test/aegis.test.mjs
+npm test
+node ./bin/aegis.mjs check --all --no-external
 npm pack --dry-run
 ```
 

@@ -687,21 +687,21 @@ exec "$@"
 
 ### 11.1 为什么不封装成 MCP Server，而是「零依赖本地 CLI 内核 + 多端原生薄壳套件」？
 
-要让本机所有 Agent（`Antigravity`、`Codex`、`Claude Code`、净身子智能体、`/swarm` 工人）以及 Git 钩子都能无差别使用同一套能力，最佳封装形态是**零依赖本地 CLI 内核 + 三端薄适配器（命名为 `aegis` / 神盾）**，而不是重型 MCP Server：
+要让本机所有 Agent（`Antigravity`、`Claude Code`、`Codex`、`Pi Agent`、`DeepSeek Harness`、`OpenCode`、`Qwen Code`、`CodeBuddy`、`Kimi CLI`、`Trae`、`Qoder`、`Cursor`、`Cline`、`Aider`、净身子智能体、`/swarm` 工人）以及 Git 钩子都能无差别使用同一套能力，最佳封装形态是**零依赖本地 CLI 内核 + 四通道全生态薄适配器（覆盖国内外 15+ Agent，命名为 `aegis` / 神盾）**，而不是重型 MCP Server：
 
 1. **零 Token 底座税**：MCP 工具每轮对话都要注入冗长的 JSON Schema，且极简子智能体（如 `inheritMcp: false` 的编码/审查角色）和 `/swarm` 工人根本不挂载外部 MCP；本地 CLI 只有在需要时才调用，平常 `0` 上下文开销。
-2. **全平台 100% 通吃**：无论是 `Antigravity`、`Codex`、`Claude Code`、`Cursor`、任意子代理、Swarm 工人、Git `pre-commit` 钩子还是人工终端，全部都能直接执行本地 CLI。
+2. **全平台 100% 通吃**：无论是 `Antigravity`、`Claude Code`、`Codex`、`Pi Agent`、`DeepSeek Harness`、`OpenCode`、`Qwen Code`、`CodeBuddy`、`Kimi CLI`、`Trae`、`Qoder`、`Cursor`、`Cline`、`Aider`、任意子代理、Swarm 工人、Git `pre-commit` 钩子还是人工终端，全部都能直接接入同一套门禁。
 3. **绝对离线零泄漏**：内核只使用 Node.js 内置标准库（`node:fs`、`node:child_process`、`node:crypto`，`0` 第三方 `npm` 依赖），无常驻后台守护进程、无端口监听、无一行业务外联代码。
 
 ### 11.2 整体架构与跨 Agent 挂载拓扑
 
 ```mermaid
 flowchart TD
-    CORE["aegis 本地零依赖 CLI 内核 (内置断网沙盒 + 多协议 Hook + 门禁与审查包)"]
-    CORE --> AGY["Antigravity 全局插件 (~/.gemini/config/plugins/aegis/)"]
-    CORE --> CDX["Codex 全局配置 (~/.codex/AGENTS.md + hooks.json + high 推理档)"]
-    CORE --> CLD["Claude Code 全局配置 (~/.claude/CLAUDE.md + settings.json + agents/)"]
-    CORE --> GIT["任意项目仓库 (AGENTS.md 薄适配卡 + .guardrails.json + lefthook/pre-commit)"]
+    CORE["aegis 本地零依赖 CLI 内核 (断网沙盒 + 多方言 Hook + 防失忆胶囊 + 架构/密钥门禁)"]
+    CORE --> CH1["通道 1: 多方言 JSON Hook CLI (Antigravity / Claude / Codex / Gemini / Qwen / CodeBuddy / Qoder / Cline)"]
+    CORE --> CH2["通道 2: 进程内 <0.5ms 原生扩展桥 (Pi Agent / DeepSeek Harness Cordis / OpenCode)"]
+    CORE --> CH3["通道 3: Exit-Code-2 协议 (Kimi Code CLI / 自定义 Agent Harness)"]
+    CORE --> CH4["通道 4: 仓内单源 AGENTS.md 薄指针 + .githooks (Trae / 灵码 / Comate / Cursor / Aider / CI)"]
 ```
 
 ### 11.3 目录结构设计（一处源码，全端共享）
@@ -719,11 +719,11 @@ flowchart TD
 │   ├── secret-guard.mjs         # 12 类密钥与凭据 URI 脱敏扫描器（反占位符误报 + 全程 REDACTED 不回显原文）
 │   ├── baseline.mjs             # 存量债务棘轮引擎（.aegis/baseline.json：老债豁免、严拦新增、只准 shrink 缩减）
 │   ├── commit-check.mjs         # Conventional Commits 格式、反敷衍水词与重构/修复混提物理校验引擎
-│   ├── verify-guardrails.mjs    # 零依赖分端门禁（锁文件/二进制豁免 + 边界/架构/循坏/密钥/提示词注入 + 基线过滤）
+│   ├── verify-guardrails.mjs    # 零依赖分端门禁（锁文件/二进制豁免 + 边界/架构/循环/密钥/提示词注入 + 基线过滤）
 │   ├── offline-runner.mjs       # macOS sandbox-exec / Linux unshare 内核级物理断网沙盒执行器
 │   ├── review-pack.mjs          # 提取适配卡 + git diff + 调用链定位 + 签发/校验审查哈希戳 (.git/.aegis-stamp)
 │   ├── learn.mjs                # 双层自进化经验沉淀（仓内 .aegis/ + 全局 ~/.aegis/custom/，升级不丢）
-│   └── doctor.mjs               # 本机三端配置、明文密钥、全局沉淀计数与开源工具断网健康巡检
+│   └── doctor.mjs               # 本机全生态挂载配置、明文密钥、全局沉淀计数与开源工具断网健康巡检
 ├── templates/
 │   ├── ENGINEERING_STANDARD.md  # 本通用总规范全文
 │   ├── GLOBAL_AGENTS.md         # 跨端共享 6 段式精简全局强制指令
@@ -734,12 +734,12 @@ flowchart TD
 │   ├── lefthook.tpl.yml         # 并行增量断网 pre-commit + commit-msg 钩子模板
 │   └── ast-rules-*.yml          # 按后端 / 前端拆分的 ast-grep AST 家法规则包
 └── adapters/
-    ├── antigravity-plugin/      # 自动生成/软链至 ~/.gemini/config/plugins/aegis/
-    ├── claude-code/             # 自动合并至 ~/.claude/（保留原有 HUD 状态钩子）
-    └── codex/                   # 自动合并至 ~/.codex/（校准 high 推理档 + 保留原有状态钩子）
+    ├── antigravity-plugin/      # 生成/挂载 Antigravity、Claude、Codex、Gemini、Qwen、CodeBuddy、iFlow、Kimi 全局钩子
+    ├── pi-opencode-bridges/     # 生成 ~/.pi/agent/extensions/aegis.ts 与 ~/.config/opencode/plugins/aegis.js 进程内扩展桥
+    └── dsh-aegis.mjs            # 生成 ~/.aegis/adapters/dsh-aegis.mjs (DeepSeek Harness Cordis 插件桥)
 ```
 
-### 11.4 核心 7 条命令（人、主 Agent、子代理、Git 钩子共用同一套语义）
+### 11.4 核心 CLI 命令矩阵（人、主 Agent、子代理、Git 钩子共用同一套语义）
 
 | 命令 | 谁来触发 | 核心动作与解决的痛点 |
 | :--- | :--- | :--- |
@@ -752,4 +752,5 @@ flowchart TD
 | **`aegis baseline --save / --shrink`** | 老项目接入与清债重构后 | 将存量超长巨石与历史架构违规固化进 `.aegis/baseline.json`（老债豁免但严禁任何新增违规；清债后只能用 `--shrink` 缩减，拒绝膨胀）。 |
 | **`aegis learn [add\|list\|promote\|remove]`** | 纠偏后或审查复盘时（人或 `aegis-learn` 技能触发） | 把新踩的坑与反模式沉淀到项目级（`.aegis/` + `.guardrails.json`）或全局级（`~/.aegis/custom/`），并优先编译为 `PreToolUse` + `aegis check` 的 **`0-Token` 物理拦截**（支持从单项目一键 `promote` 到全局）。 |
 | **`aegis review [--stamp]`** | 编码完成准备交付前 | 自动打包“项目适配卡 + `git diff` + 上下游调用链线索”交给独立只读 `code-auditor`；输出 `APPROVED (0 Blocker)` 时按当前暂存区 Diff 哈希在 `.git/.aegis-stamp` 盖章——开启严格模式后，**没过独立审查或审后又偷改过代码，物理禁止 `git commit`**。 |
-| **`aegis doctor`** | 日常排障与环境巡检 | 一键检查三端 Agent 配置是否漂移、本机配置有无明文密钥或高危 `npx -y @latest` 远程 MCP，并在断网沙盒内实测所有开源检查 CLI 确认 `0` 外联。 |
+| **`aegis hook [pre-tool-use\|session-start\|pre-invocation\|stop]`** | 各宿主生命周期 Hook 自动触发 | 通过 `--protocol auto\|antigravity\|claude\|gemini\|cline\|exit2` 归一化执行写前拦截、启动胶囊注入、低频重锚与完工防漏检。 |
+| **`aegis doctor`** | 日常排障与环境巡检 | 一键检查全生态 Agent 挂载配置是否漂移、本机配置有无明文密钥或高危 `npx -y @latest` 远程 MCP，并在断网沙盒内实测所有开源检查 CLI 确认 `0` 外联。 |
