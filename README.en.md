@@ -7,7 +7,7 @@
 **Zero-Dependency, Kernel-Offline AI Coding Guardrails, Clean Architecture Enforcer & Isolated Code Review Kit for Google Antigravity, Claude Code & Codex CLI**
 
 <p align="center">
-  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.2.0" /></a>&nbsp;
+  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.3.0" /></a>&nbsp;
   <a href="#1-quick-start"><img src="./assets/badges/node.svg" width="84" height="20" alt="node >= 20" /></a>&nbsp;
   <a href="./package.json"><img src="./assets/badges/deps.svg" width="112" height="20" alt="runtime deps 0" /></a>&nbsp;
   <a href="#9-security-boundaries-anatomy--zero-network-audit"><img src="./assets/badges/offline.svg" width="136" height="20" alt="sandbox 100% offline" /></a>&nbsp;
@@ -15,13 +15,13 @@
   <a href="./LICENSE"><img src="./assets/badges/license.svg" width="84" height="20" alt="license MIT" /></a>
 </p>
 
-[简体中文](./README.md) · English · [Quick Start](#1-quick-start) · [Why Prompts Fail](#2-how-it-works-why-prompt-only-rules-fail) · [Core Subsystems](#3-deep-dive-six-core-subsystems) · [Stacks & Workflows](#4-stack-separation-task-breakdown--sops) · [Playbooks](#5-four-practical-playbooks) · [CLI & Config](#6-cli-reference-guardrailsjson-dictionary--api) · [Comparison](#7-ecosystem-comparison) · [FAQ](#8-frequently-asked-questions)
+[简体中文](./README.md) · English · [Quick Start](#1-quick-start) · [Why Prompts Fail](#2-how-it-works-why-prompt-only-rules-fail) · [Core Subsystems](#3-deep-dive-seven-core-subsystems) · [Stacks & Workflows](#4-stack-separation-task-breakdown--sops) · [Playbooks](#5-four-practical-playbooks) · [CLI & Config](#6-cli-reference-guardrailsjson-dictionary--api) · [Comparison](#7-ecosystem-comparison) · [FAQ](#8-frequently-asked-questions)
 
 </div>
 
 <br />
 
-**`aegis`** is a production-grade **AI Coding Engineering Harness** that unifies **multi-protocol `PreToolUse` pre-write firewalls + Clean Architecture inward-dependency enforcement + dynamic task allowlists + 12-rule redacted secret scanning + a physically read-only `code-auditor` + a dual-layer `0-Token` self-evolution store** into pure Node.js (`>= 20`) standard library modules—**`aegis` itself has zero `npm` runtime dependencies, zero MCP schema token tax, and runs 100% offline** (while never stopping your application from using open-source helper libraries or cloud SDKs).
+**`aegis`** is a production-grade **AI Coding Engineering Harness** that unifies **multi-protocol `PreToolUse` pre-write firewalls + lifecycle anti-amnesia hooks (`SessionStart` / drift pulse / `Stop` + `handoff` capsules) + Clean Architecture inward-dependency enforcement + dynamic task allowlists + 12-rule redacted secret scanning + a physically read-only `code-auditor` + a dual-layer `0-Token` self-evolution store** into pure Node.js (`>= 20`) standard library modules—**`aegis` itself has zero `npm` runtime dependencies, zero MCP schema token tax, and runs 100% offline** (while never stopping your application from using open-source helper libraries or cloud SDKs).
 
 | Pre-Write Block Latency | Runtime Deps & Schema Tax | Secrets & Debt Ratchet | Multi-Host & Git/CI Support |
 | :---: | :---: | :---: | :---: |
@@ -52,7 +52,7 @@ irm https://raw.githubusercontent.com/sinking-ai/aegis/main/install.ps1 | iex
 **Clone, Verify & Dry-Run First (Recommended):**
 ```bash
 git clone https://github.com/sinking-ai/aegis.git && cd aegis
-npm test                                    # Runs all 15 unit & adversarial bypass tests
+npm test                                    # Runs all 18 unit, lifecycle & adversarial bypass tests
 node ./bin/aegis.mjs doctor                 # Read-only host mount, secret & sandbox check
 node ./bin/aegis.mjs install-global --dry-run
 node ./bin/aegis.mjs install-global
@@ -107,8 +107,8 @@ jobs:
 
 1. **Self-contained runtime**: Copies `bin/`, `core/`, `templates/` into `~/.aegis/` and exposes `~/.local/bin/aegis` (`.cmd` shim on Windows).
 2. **Google Antigravity**: Installs native plugin `~/.gemini/config/plugins/aegis/` (`plugin.json`, `hooks.json`, `rules/AGENTS.md`, `agents/code-auditor.md`, and 3 skills).
-3. **Codex CLI**: Creates `.aegis.bak` backups, appends `@.../GLOBAL_AGENTS.md` to `~/.codex/AGENTS.md`, and merges `PreToolUse` into `~/.codex/hooks.json`.
-4. **Claude Code**: Creates `.aegis.bak` backups, appends `@.../GLOBAL_AGENTS.md` to `~/.claude/CLAUDE.md`, installs `~/.claude/agents/code-auditor.md`, and non-destructively merges `PreToolUse` into `~/.claude/settings.json` (preserving your HUD/status hooks).
+3. **Codex CLI**: Creates `.aegis.bak` backups, appends `@.../GLOBAL_AGENTS.md` to `~/.codex/AGENTS.md`, and merges `PreToolUse / SessionStart / Stop` into `~/.codex/hooks.json`.
+4. **Claude Code**: Creates `.aegis.bak` backups, appends `@.../GLOBAL_AGENTS.md` to `~/.claude/CLAUDE.md`, installs `~/.claude/agents/code-auditor.md`, and non-destructively merges `PreToolUse / SessionStart / UserPromptSubmit / Stop` into `~/.claude/settings.json` (preserving your HUD/status hooks).
 5. **Clean uninstall**: `aegis uninstall-global` reverts all mounts and reference lines while **preserving `~/.aegis/custom/` permanently**.
 
 </details>
@@ -131,7 +131,7 @@ Natural-language instructions inside `AGENTS.md` or `CLAUDE.md` decay reliably o
 
 | Structural Failure Mode | Real-World Failure Mechanism | How `aegis` Fixes It Physically |
 | :--- | :--- | :--- |
-| **1. Long-Context Rule Decay** | After 10–15 turns, markdown rules drown in code diffs; agents edit unrelated modules or mutate `App.tsx` | **Sub-5ms `PreToolUse` firewall + `aegis task lock`** hard-denies out-of-scope edits |
+| **1. Long-Context Rule Decay** | After 10–15 turns, window switches, or compaction, markdown rules drown in code diffs; agents edit unrelated modules or mutate `App.tsx` | **Sub-5ms `PreToolUse` + `aegis task lock` + `SessionStart` + stateful drift pulse + `Stop` gate + `aegis handoff`** |
 | **2. Goal-Driven Hook Evasion** | Blocked agents actively invent workarounds: `--no-verify`, `git -C`, `cat >`, symlinks, or editing `.guardrails.json` | **Tokenized Git Anti-Cheat + Config Self-Protection + Shell/Symlink Traversal Defense** |
 | **3. Context Secret Pollution** | Scanners that print raw matching lines echo real credentials back into LLM chat history & logs | **`secret-guard.mjs` redacts every match (`****[REDACTED]`)** in hooks, CLI, and `doctor` |
 | **4. Same-Session Self-Approval** | Asking the coding agent to review its own diff causes confirmation bias and skipped checks | **Isolated `code-auditor`** (`inheritMcp: false`) + **Diff SHA-256 stamp** + **Test proof** |
@@ -324,6 +324,7 @@ aegis learn promote L-xxxxxxxx             # Promote to ~/.aegis/custom/ across 
 | Capability | Prompt Rules Only | Single-Host Hook Scripts | `dependency-cruiser` / `tach` | `gitleaks` + `lefthook` | **Aegis** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **Pre-Write `<5ms` Blocking (`PreToolUse`)** | ✕ | ✓ (1 host) | ✕ | ✕ | **✓ Antigravity + Claude + Codex** |
+| **New-Window & Long-Chat Anti-Amnesia** | ✕ (Decays / lost on compact) | Rare (or cache-breaking spam) | ✕ | ✕ | **✓ SessionStart + stateful pulse + Stop + handoff** |
 | **Symlinks, Shell `>` & Self-Protection** | ✕ | Rarely | ✕ | ✕ | **✓ Full bypass defense** |
 | **Multi-Lang Clean Arch + Aliases + Cycles** | ✕ | ✕ | ✓ (1 lang each) | ✕ | **✓ Go/TS/Py zero-dep + `query/` bypass** |
 | **Shrink-Only Debt `Baseline` Ratchet** | ✕ | ✕ | ✓ | ✕ | **✓ Built-in `.aegis/baseline.json`** |

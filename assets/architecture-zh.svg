@@ -52,7 +52,7 @@
     <text x="54" y="254">• server/ 与 web/ 独立 AGENTS</text>
     <text x="54" y="274" fill="#F8FAFC" font-weight="600">• 动态范围锁 (task lock)</text>
     <text x="54" y="292">• .git/.aegis-task-scope.json</text>
-    <text x="54" y="314" fill="#38BDF8" font-size="10.5">➔ 事前划清边界与唯一标准件</text>
+    <text x="54" y="314" fill="#38BDF8" font-size="10.5">➔ SessionStart 唤醒 + Handoff 胶囊</text>
   </g>
 
   <path d="M248 237H260M256 232L261 237L256 242" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
@@ -60,7 +60,7 @@
   <!-- Layer 2 -->
   <rect x="264" y="146" width="206" height="182" rx="9" fill="#101A2E" stroke="#1E3A5F" stroke-width="1.2" />
   <rect x="264" y="146" width="206" height="32" rx="9" fill="#132542" />
-  <text x="278" y="166" fill="#7DD3FC" font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="700">第 2 层 · &lt;5ms PreToolUse</text>
+  <text x="278" y="166" fill="#7DD3FC" font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="700">第 2 层 · PreToolUse &amp; 脉冲</text>
   <g font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" fill="#CBD5E1">
     <text x="278" y="198" fill="#F8FAFC" font-weight="600">• 写盘前实时拦截 (多协议)</text>
     <text x="278" y="216">• 冻结路径 · 拷贝文件 · 壳弹窗</text>
@@ -68,7 +68,7 @@
     <text x="278" y="254">• realpath 软链 · Shell 重定向</text>
     <text x="278" y="274" fill="#F8FAFC" font-weight="600">• 护栏自保护 &amp; 反作弊分词</text>
     <text x="278" y="292">• 封杀 --no-verify / git -C / -am</text>
-    <text x="278" y="314" fill="#38BDF8" font-size="10.5">➔ 畸形载荷降级 force_ask 兜底</text>
+    <text x="278" y="314" fill="#38BDF8" font-size="10.5">➔ 历史/压缩 12 轮低频脉冲重锚</text>
   </g>
 
   <path d="M474 237H486M482 232L487 237L482 242" stroke="#10B981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
@@ -92,7 +92,7 @@
   <!-- Layer 4 -->
   <rect x="720" y="146" width="200" height="182" rx="9" fill="#0C2122" stroke="#10B981" stroke-width="1.2" />
   <rect x="720" y="146" width="200" height="32" rx="9" fill="#0F2F2C" />
-  <text x="734" y="166" fill="#6EE7B7" font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="700">第 4 层 · 写审隔离与盖章</text>
+  <text x="734" y="166" fill="#6EE7B7" font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="700">第 4 层 · Stop 门禁与写审盖章</text>
   <g font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" fill="#CBD5E1">
     <text x="734" y="198" fill="#F8FAFC" font-weight="600">• Diff 绑定实测通过凭据</text>
     <text x="734" y="216">• .git/.aegis-verify.json 防伪</text>

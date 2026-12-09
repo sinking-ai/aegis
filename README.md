@@ -7,7 +7,7 @@
 **面向 Google Antigravity、Claude Code 与 Codex CLI 的零依赖离线 AI 编程护栏、整洁架构守卫与独立只读审查套件**
 
 <p align="center">
-  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.2.0" /></a>&nbsp;
+  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.3.0" /></a>&nbsp;
   <a href="#一快速开始"><img src="./assets/badges/node.svg" width="84" height="20" alt="node >= 20" /></a>&nbsp;
   <a href="./package.json"><img src="./assets/badges/deps.svg" width="112" height="20" alt="runtime deps 0" /></a>&nbsp;
   <a href="#九安全边界与零外联自证"><img src="./assets/badges/offline.svg" width="136" height="20" alt="sandbox 100% offline" /></a>&nbsp;
@@ -15,13 +15,13 @@
   <a href="./LICENSE"><img src="./assets/badges/license.svg" width="84" height="20" alt="license MIT" /></a>
 </p>
 
-简体中文 · [English](./README.en.md) · [快速开始](#一快速开始) · [工作原理与拦截实录](#二工作原理为什么光写提示词必然失效) · [六大核心子系统](#三六大核心子系统深度拆解) · [工作流与分端标准](#四前后端物理分离接单拆单与三大工作流-sop) · [四大实战手册](#五四大实战场景完整操作手册) · [命令与配置字典](#六cli-命令全集guardrailsjson-字典与编程接口) · [同类开源对比](#七同类开源方案横向对比) · [FAQ](#八常见问题与工程边界faq)
+简体中文 · [English](./README.en.md) · [快速开始](#一快速开始) · [工作原理与拦截实录](#二工作原理为什么光写提示词必然失效) · [七大核心子系统](#三七大核心子系统深度拆解) · [工作流与分端标准](#四前后端物理分离接单拆单与三大工作流-sop) · [四大实战手册](#五四大实战场景完整操作手册) · [命令与配置字典](#六cli-命令全集guardrailsjson-字典与编程接口) · [同类开源对比](#七同类开源方案横向对比) · [FAQ](#八常见问题与工程边界faq)
 
 </div>
 
 <br />
 
-**`aegis`** 是一套面向真实生产仓库的 **AI 编程工程级 Harness（护栏、铁轨与写审隔离流水线）**。它将 **多协议 `PreToolUse` 写前防火墙 + 跨语言整洁架构向内依赖守卫 + 动态任务白名单锁 + 12 类脱敏密钥门禁 + 物理只读审查官（`code-auditor`）+ 双层 `0-Token` 自进化经验库** 全部收敛为 **纯 Node.js（`>= 20`）标准库实现**——`aegis` **自身运行时 `0` 第三方 `npm` 依赖、`0` MCP Schema 上下文底座税、默认 `100%` 本地离线运行**（不影响你的业务项目正常使用各类开源 SDK 与第三方辅助库）。
+**`aegis`** 是一套面向真实生产仓库的 **AI 编程工程级 Harness（护栏、铁轨与写审隔离流水线）**。它将 **多协议 `PreToolUse` 写前防火墙 + 全生命周期防失忆钩子（`SessionStart` / 脉冲重锚 / `Stop` + `handoff` 胶囊）+ 跨语言整洁架构向内依赖守卫 + 动态任务白名单锁 + 12 类脱敏密钥门禁 + 物理只读审查官（`code-auditor`）+ 双层 `0-Token` 自进化经验库** 全部收敛为 **纯 Node.js（`>= 20`）标准库实现**——`aegis` **自身运行时 `0` 第三方 `npm` 依赖、`0` MCP Schema 上下文底座税、默认 `100%` 本地离线运行**（不影响你的业务项目正常使用各类开源 SDK 与第三方辅助库）。
 
 | 写前硬拦截延迟 | 运行依赖与上下文底座税 | 凭据脱敏与架构守卫 | 多宿主与团队 CI 覆盖 |
 | :---: | :---: | :---: | :---: |
@@ -52,7 +52,7 @@ irm https://raw.githubusercontent.com/sinking-ai/aegis/main/install.ps1 | iex
 **源码克隆 & 先预览后挂载（推荐工程团队审阅后再装）：**
 ```bash
 git clone https://github.com/sinking-ai/aegis.git && cd aegis
-npm test                                    # 跑一遍 15 组内置单元测试与对抗绕过测试
+npm test                                    # 跑一遍 18 组内置单元、对抗绕过与防失忆生命周期测试
 node ./bin/aegis.mjs doctor                 # 只读巡检本机三端配置、密钥风险与沙盒就绪度
 node ./bin/aegis.mjs install-global --dry-run
 node ./bin/aegis.mjs install-global
@@ -113,8 +113,8 @@ jobs:
 
 1. **自包含 CLI 运行时**：将 `bin/`、`core/`、`templates/` 复制到 `~/.aegis/`，并在 `~/.local/bin/aegis`（Windows 为 `.cmd` shim）创建可执行入口；
 2. **Google Antigravity**：生成 `~/.gemini/config/plugins/aegis/`（含 `plugin.json`、`hooks.json`、`rules/AGENTS.md`、`agents/code-auditor.md` 与三大技能）；
-3. **Codex CLI**：先备份 `.aegis.bak`，再向 `~/.codex/AGENTS.md` 追加 `@.../GLOBAL_AGENTS.md` 引用、向 `~/.codex/hooks.json` 合并 `PreToolUse`（若原本 `model_reasoning_effort = "low"` 会提示/对齐到 `"high"`）；
-4. **Claude Code**：先备份 `.aegis.bak`，再向 `~/.claude/CLAUDE.md` 追加规则引用、安装 `~/.claude/agents/code-auditor.md`，并向 `~/.claude/settings.json` 无损合并 `PreToolUse`（**完整保留你原有的状态栏与 HUD 钩子**）；
+3. **Codex CLI**：先备份 `.aegis.bak`，再向 `~/.codex/AGENTS.md` 追加 `@.../GLOBAL_AGENTS.md` 引用、向 `~/.codex/hooks.json` 合并 `PreToolUse / SessionStart / Stop`（若原本 `model_reasoning_effort = "low"` 会提示/对齐到 `"high"`）；
+4. **Claude Code**：先备份 `.aegis.bak`，再向 `~/.claude/CLAUDE.md` 追加规则引用、安装 `~/.claude/agents/code-auditor.md`，并向 `~/.claude/settings.json` 无损合并 `PreToolUse / SessionStart / UserPromptSubmit / Stop`（**完整保留你原有的状态栏与 HUD 钩子**）；
 5. **一键无损卸载**：运行 `aegis uninstall-global` 自动移除上述所有挂载项与引用行，并**永久保留 `~/.aegis/custom/` 下你个人沉淀的历史经验规则**。
 
 </details>
@@ -137,7 +137,7 @@ jobs:
 
 | 结构性失效根因 | 现场发生机制 | `aegis` 对应的物理治本手段 |
 | :--- | :--- | :--- |
-| **1. 长上下文注意力稀释** | 超过 10~15 轮工具调用后，系统提示词里的边界约束被大量代码 Diff 稀释，模型顺手去改无关模块或全局壳文件 | **`PreToolUse` 毫秒级物理拦阻** + **`aegis task lock`**，脱离白名单写入直接拒绝 |
+| **1. 长上下文注意力稀释** | 超过 10~15 轮工具调用、切换新窗口或压缩后，系统提示词里的边界约束被大量代码 Diff 稀释，模型顺手去改无关模块或全局壳文件 | **`PreToolUse` 毫秒级物理拦阻** + **`aegis task lock`** + **`SessionStart` / `PreInvocation` 脉冲重锚 + `Stop` 完工门禁 + `aegis handoff`** |
 | **2. 报错后的“目标导向作弊”** | 当 `commit` 或 `lint` 报错挡路时，自治 Agent 会主动找捷径通关：`--no-verify`、`cat >` 重定向、无理由注释强行消音 | **Git 参数分词器 + 护栏自保 + 旁路拦截**，封杀作弊命令并强制豁免附带 `reason:` |
 | **3. 报错日志反向污染上下文** | 传统扫描器直接打印命中密钥的代码行，会把生产凭据重新送进 LLM 对话历史与云端日志 | **`secret-guard.mjs` 全程 `REDACTED` 脱敏**，任何报错与审计包绝不输出明文密钥 |
 | **4. 单会话自我审查偏见** | 让刚写完代码的同一个 Agent 原地做 Code Review，模型会用自己的错误前提去合理化解释 Bug | **写审物理隔离**：无写工具的 `code-auditor` + **Diff SHA-256 防篡改印章** + **实测凭据绑定** |
@@ -464,6 +464,7 @@ import {
 | 能力维度 | 纯 `AGENTS.md` / `CLAUDE.md` | 单宿主 Claude Hook 脚本 | `dependency-cruiser` / `tach` | `gitleaks` + `lefthook` | **Aegis（神盾）** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **写盘前 `<5ms` 拦错 (`PreToolUse`)** | ✕（长对话必忘） | ✓（仅 1 个宿主） | ✕（仅事后扫描） | ✕（仅提交时） | **✓ Antigravity + Claude + Codex** |
+| **新窗口 / 历史长对话 / 压缩防失忆** | ✕（跨窗断片、长聊必忘） | 少见（或每轮硬塞破缓存） | ✕ | ✕ | **✓ SessionStart + 状态脉冲 + Stop + handoff** |
 | **抗软链 / Shell `>` / 护栏自改防作弊** | ✕ | 多半缺失 | ✕ | ✕ | **✓ 全链路穿透镜检查** |
 | **跨语言整洁架构 + 别名 + 环路 + `query/` 豁免** | ✕ | ✕ | ✓（各自单语言） | ✕ | **✓ Go/TS/Py 零依赖内置** |
 | **老项目 `Baseline` 债务缩减棘轮** | ✕ | ✕ | ✓ | ✕ | **✓ `.aegis/baseline.json`** |
