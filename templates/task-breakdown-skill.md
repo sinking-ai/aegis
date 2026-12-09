@@ -22,4 +22,5 @@ description: 执行 Aegis 任务接单消歧、S/M/L 复杂度分级、只读勘
 
 4. **一步一验 & 三大止损熔断（Re-plan Stop-Loss）**
    - 每步完运行 `aegis task verify -- "<校验命令>"` 记录绑定当前 Diff 的实测通过凭据；交付提交后运行 `aegis task unlock`；
-   - 一旦遇到 **① 现实假设推翻**、**② 同一报错连修 2 次未过**、**③ 必须突破原 `allowed_paths` 或改全局壳/新加依赖**，立即停手重规划或向用户请示，严禁硬打补丁。
+   - 一旦遇到 **① 现实假设推翻**、**② 同一报错连修 2 次未过**、**③ 必须突破原 `allowed_paths` 或改全局壳/新加依赖**，立即停手重规划或向用户请示，严禁硬打补丁；
+   - 准备暂停、执行 `/compact` 或换新窗口接手前，运行 `aegis handoff save --summary "..." --next "..."` 将当前进度、锁单与待办写入跨窗口胶囊，由 `SessionStart` / `PreInvocation` 自动接续。

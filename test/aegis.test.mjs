@@ -299,13 +299,25 @@ test('init, installGlobal & uninstallGlobal: 在隔离假 HOME 中验证三端�
 
     const claudeSettings = JSON.parse(fs.readFileSync(path.join(fakeHome, '.claude/settings.json'), 'utf8'));
     assert.equal(claudeSettings.hooks.SessionStart[0].hooks[0].command, 'Agent HUD Open');
+    assert.equal(claudeSettings.hooks.SessionStart.length, 2);
+    assert.equal(claudeSettings.hooks.UserPromptSubmit.length, 1);
+    assert.equal(claudeSettings.hooks.Stop.length, 1);
     assert.equal(claudeSettings.hooks.PreToolUse.length, 1);
+
+    const agyHooksInstalled = JSON.parse(
+      fs.readFileSync(path.join(fakeHome, '.gemini/config/plugins/aegis/hooks.json'), 'utf8')
+    );
+    assert.equal(Boolean(agyHooksInstalled['aegis-lifecycle']?.SessionStart?.length), true);
+    assert.equal(Boolean(agyHooksInstalled['aegis-lifecycle']?.PreInvocation?.length), true);
+    assert.equal(Boolean(agyHooksInstalled['aegis-lifecycle']?.Stop?.length), true);
 
     const doc = runDoctor({ homeDir: fakeHome });
     assert.equal(doc.agentMounts.antigravityPlugin, true);
+    assert.equal(doc.agentMounts.antigravityLifecycleHooks, true);
     assert.equal(doc.agentMounts.codexGlobalRules, true);
     assert.equal(doc.agentMounts.claudeGlobalRules, true);
     assert.equal(doc.agentMounts.claudeAuditorAgent, true);
+    assert.equal(doc.agentMounts.claudeLifecycleHooks, true);
 
     // 验证 initProject
     initGitRepo(fakeRepo);
@@ -327,6 +339,11 @@ test('init, installGlobal & uninstallGlobal: 在隔离假 HOME 中验证三端�
     const codexHooksAfter = JSON.parse(fs.readFileSync(path.join(fakeHome, '.codex/hooks.json'), 'utf8'));
     assert.equal(codexHooksAfter.hooks.PreToolUse.length, 1);
     assert.equal(codexHooksAfter.hooks.PreToolUse[0].hooks[0].command, 'SuperIsland');
+    const claudeAfter = JSON.parse(fs.readFileSync(path.join(fakeHome, '.claude/settings.json'), 'utf8'));
+    assert.equal(claudeAfter.hooks.SessionStart.length, 1);
+    assert.equal(claudeAfter.hooks.SessionStart[0].hooks[0].command, 'Agent HUD Open');
+    assert.equal(claudeAfter.hooks.Stop.length, 0);
+    assert.equal(claudeAfter.hooks.UserPromptSubmit.length, 0);
 
     // 确认真实宿主环境未被触碰挂载
     assert.equal(fs.existsSync(path.join(os.homedir(), '.gemini/config/plugins/aegis')), false);
@@ -381,6 +398,31 @@ test('open-source packaging: index.mjs 编程导出、根目录原生 plugin.jso
   );
   const parsed = JSON.parse(shellRes.trim());
   assert.equal(parsed.decision, 'deny');
+
+  // 同时验证根目录 hooks.json 中新增的 SessionStart 生命周期钩子可执行
+  const ssCmd = hooksJson['aegis-lifecycle'].SessionStart[0].command;
+  const ssOut = execFileSync(
+    process.platform === 'win32' ? 'cmd' : 'sh',
+    process.platform === 'win32' ? ['/c', ssCmd] : ['-c', ssCmd],
+    {
+      cwd: pkgRoot,
+      env: { ...process.env, PLUGIN_ROOT: pkgRoot },
+      input: JSON.stringify({
+        conversationId: 'test-pkg-session',
+        workspacePaths: [pkgRoot],
+      }),
+      encoding: 'utf8',
+    }
+  );
+  const ssParsed = JSON.parse(ssOut.trim());
+  assert.equal(Boolean(ssParsed.injectSteps?.[0]?.systemMessage?.systemMessage), true);
+  // 清理测试在 pkgRoot .git/.aegis-sessions 下落下的会话状态文件
+  const sessionDir = path.join(pkgRoot, '.git', '.aegis-sessions');
+  if (fs.existsSync(sessionDir)) {
+    for (const f of fs.readdirSync(sessionDir)) {
+      if (f.endsWith('.json')) fs.rmSync(path.join(sessionDir, f), { force: true });
+    }
+  }
 });
 
 test('commit-check & PreToolUse: 校验提交报文规范、拦截敷衍水词与 refactor 混提', () => {

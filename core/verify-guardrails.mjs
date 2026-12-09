@@ -7,7 +7,7 @@ import {
 } from './arch-guard.mjs';
 import { computeViolationFingerprint, loadBaselineSet } from './baseline.mjs';
 import { DEFAULT_CONFIG, loadGuardrailsConfig } from './config.mjs';
-import { hasHeadCommit } from './git-utils.mjs';
+import { hasHeadCommit, listUntrackedFiles } from './git-utils.mjs';
 import { runOfflineSync, whichSync } from './offline-runner.mjs';
 import { verifyReviewStamp } from './review-pack.mjs';
 import { redactSecrets, scanSecretsInText } from './secret-guard.mjs';
@@ -221,14 +221,35 @@ export function runGuardrailsCheck(cwd, options = {}) {
 
   const config = loadGuardrailsConfig(cwd, { homeDir: options.homeDir });
   const useStaged = staged || !hasHeadCommit(cwd);
+  const includeUntracked = options.includeUntracked !== undefined ? Boolean(options.includeUntracked) : !useStaged;
   const diffArgs = useStaged ? ['diff', '--cached', '-U0', '--no-color'] : ['diff', 'HEAD', '-U0', '--no-color'];
   const diffText = gitStdout(cwd, diffArgs);
   const parsedDiff = parseUnifiedDiff(diffText);
   const statusList = getFileStatusList(cwd, useStaged);
-  const changedFiles = Array.from(new Set([
-    ...statusList.map((x) => x.file),
-    ...parsedDiff.keys(),
-  ]));
+  const seenFiles = new Set([...statusList.map((x) => x.file), ...parsedDiff.keys()]);
+
+  if (includeUntracked) {
+    for (const relFile of listUntrackedFiles(cwd)) {
+      if (seenFiles.has(relFile)) continue;
+      seenFiles.add(relFile);
+      statusList.push({ status: 'A', file: relFile });
+      const absPath = path.join(cwd, relFile);
+      try {
+        if (fs.existsSync(absPath) && fs.statSync(absPath).isFile() && !isLockOrBinaryFile(relFile, absPath)) {
+          const lines = fs.readFileSync(absPath, 'utf8').split('\n');
+          parsedDiff.set(relFile, {
+            file: relFile,
+            addedLines: lines,
+            deletedCount: 0,
+          });
+        }
+      } catch {
+        // ignore unreadable untracked file
+      }
+    }
+  }
+
+  const changedFiles = Array.from(seenFiles);
 
   if (changedFiles.length === 0) {
     infos.push('工作区/暂存区无代码变更，跳过增量门禁。');

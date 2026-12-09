@@ -8,7 +8,10 @@ const TPL_DIR = path.join(ROOT_DIR, 'templates');
 
 function isAegisHookCommand(cmd) {
   const s = String(cmd || '');
-  return s.includes('aegis.mjs') && s.includes('hook pre-tool-use');
+  return (
+    s.includes('aegis.mjs') &&
+    /\bhook\s+(?:pre-tool-use|session-start|pre-invocation|user-prompt-submit|pulse|stop)\b/.test(s)
+  );
 }
 
 function backupIfExists(filePath, dryRun, logs) {
@@ -82,6 +85,10 @@ export function installGlobal(options = {}) {
   const globalRulesPath = path.join(globalStore, 'GLOBAL_AGENTS.md');
   const globalStdPath = path.join(globalStore, 'ENGINEERING_STANDARD.md');
   const hookCommand = `${nodeBin} ${JSON.stringify(stagedBinPath)} hook pre-tool-use`;
+  const sessionStartCommand = `${nodeBin} ${JSON.stringify(stagedBinPath)} hook session-start`;
+  const preInvocationCommand = `${nodeBin} ${JSON.stringify(stagedBinPath)} hook pre-invocation`;
+  const userPromptSubmitCommand = `${nodeBin} ${JSON.stringify(stagedBinPath)} hook user-prompt-submit`;
+  const stopHookCommand = `${nodeBin} ${JSON.stringify(stagedBinPath)} hook stop`;
 
   if (!dryRun) {
     copyDirRecursive(path.join(ROOT_DIR, 'bin'), path.join(globalStore, 'bin'));
@@ -102,8 +109,9 @@ export function installGlobal(options = {}) {
   const agyPluginJson = {
     name: 'aegis',
     displayName: 'Aegis — 全栈工程边界、内核断网门禁与独立只读审查套件',
-    version: '1.2.0',
-    description: '全通道 PreToolUse 硬拦截 + 物理只读 code-auditor 审查官 + L1-L3 分级验收规范',
+    version: '1.3.0',
+    description:
+      '全通道 PreToolUse 硬拦截 + SessionStart/PreInvocation/Stop 防失忆闭环 + 物理只读 code-auditor 审查官 + L1-L3 分级验收规范',
     disabled: false,
   };
   const agyHooksJson = {
@@ -120,6 +128,30 @@ export function installGlobal(options = {}) {
               timeout: 10,
             },
           ],
+        },
+      ],
+    },
+    'aegis-lifecycle': {
+      enabled: true,
+      SessionStart: [
+        {
+          type: 'command',
+          command: sessionStartCommand,
+          timeout: 5,
+        },
+      ],
+      PreInvocation: [
+        {
+          type: 'command',
+          command: preInvocationCommand,
+          timeout: 5,
+        },
+      ],
+      Stop: [
+        {
+          type: 'command',
+          command: stopHookCommand,
+          timeout: 10,
         },
       ],
     },
@@ -177,6 +209,14 @@ export function installGlobal(options = {}) {
     matcher: 'Edit|Write|MultiEdit|Bash',
     hooks: [{ type: 'command', command: hookCommand, timeout: 10 }],
   });
+  codexHooks.hooks.SessionStart = mergeHookList(codexHooks.hooks.SessionStart, {
+    matcher: '',
+    hooks: [{ type: 'command', command: sessionStartCommand, timeout: 5 }],
+  });
+  codexHooks.hooks.Stop = mergeHookList(codexHooks.hooks.Stop, {
+    matcher: '',
+    hooks: [{ type: 'command', command: stopHookCommand, timeout: 10 }],
+  });
   if (!dryRun) {
     fs.mkdirSync(codexDir, { recursive: true });
     fs.writeFileSync(codexHooksPath, JSON.stringify(codexHooks, null, 2) + '\n');
@@ -207,6 +247,18 @@ export function installGlobal(options = {}) {
   claudeSettings.hooks.PreToolUse = mergeHookList(claudeSettings.hooks.PreToolUse, {
     matcher: 'Edit|Write|MultiEdit|Bash',
     hooks: [{ type: 'command', command: hookCommand, timeout: 10 }],
+  });
+  claudeSettings.hooks.SessionStart = mergeHookList(claudeSettings.hooks.SessionStart, {
+    matcher: '',
+    hooks: [{ type: 'command', command: sessionStartCommand, timeout: 5 }],
+  });
+  claudeSettings.hooks.UserPromptSubmit = mergeHookList(claudeSettings.hooks.UserPromptSubmit, {
+    matcher: '',
+    hooks: [{ type: 'command', command: userPromptSubmitCommand, timeout: 5 }],
+  });
+  claudeSettings.hooks.Stop = mergeHookList(claudeSettings.hooks.Stop, {
+    matcher: '',
+    hooks: [{ type: 'command', command: stopHookCommand, timeout: 10 }],
   });
   if (!dryRun) {
     fs.mkdirSync(claudeDir, { recursive: true });
@@ -275,8 +327,14 @@ export function uninstallGlobal(options = {}) {
   const codexHooksPath = path.join(homeDir, '.codex', 'hooks.json');
   if (fs.existsSync(codexHooksPath)) {
     const obj = JSON.parse(fs.readFileSync(codexHooksPath, 'utf8'));
-    if (obj.hooks?.PreToolUse) {
-      obj.hooks.PreToolUse = removeHookFromList(obj.hooks.PreToolUse);
+    let changed = false;
+    for (const ev of ['PreToolUse', 'SessionStart', 'Stop']) {
+      if (obj.hooks?.[ev]) {
+        obj.hooks[ev] = removeHookFromList(obj.hooks[ev]);
+        changed = true;
+      }
+    }
+    if (changed) {
       if (!dryRun) fs.writeFileSync(codexHooksPath, JSON.stringify(obj, null, 2) + '\n');
       logs.push(`cleaned: ${codexHooksPath}`);
     }
@@ -285,8 +343,14 @@ export function uninstallGlobal(options = {}) {
   const claudeSettingsPath = path.join(homeDir, '.claude', 'settings.json');
   if (fs.existsSync(claudeSettingsPath)) {
     const obj = JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8'));
-    if (obj.hooks?.PreToolUse) {
-      obj.hooks.PreToolUse = removeHookFromList(obj.hooks.PreToolUse);
+    let changed = false;
+    for (const ev of ['PreToolUse', 'SessionStart', 'UserPromptSubmit', 'Stop']) {
+      if (obj.hooks?.[ev]) {
+        obj.hooks[ev] = removeHookFromList(obj.hooks[ev]);
+        changed = true;
+      }
+    }
+    if (changed) {
       if (!dryRun) fs.writeFileSync(claudeSettingsPath, JSON.stringify(obj, null, 2) + '\n');
       logs.push(`cleaned: ${claudeSettingsPath}`);
     }

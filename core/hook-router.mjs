@@ -492,7 +492,17 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
     const toolName = toolCall.name || toolCall.tool_name || '';
     const args = toolCall.args || toolCall.tool_input || {};
     const host = detectHostProtocol(payload, toolName);
-    const cwd = options.cwd || payload.cwd || process.cwd();
+    const payloadWorkspace =
+      Array.isArray(payload.workspacePaths) &&
+      typeof payload.workspacePaths[0] === 'string' &&
+      payload.workspacePaths[0].trim()
+        ? payload.workspacePaths[0]
+        : Array.isArray(payload.workspace_paths) &&
+            typeof payload.workspace_paths[0] === 'string' &&
+            payload.workspace_paths[0].trim()
+          ? payload.workspace_paths[0]
+          : undefined;
+    const cwd = options.cwd || payload.cwd || payloadWorkspace || process.cwd();
 
     const isReadOnlyMode = Boolean(
       options.readonly ||

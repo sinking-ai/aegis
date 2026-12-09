@@ -20,6 +20,15 @@ import {
 } from '../core/learn.mjs';
 import { buildReviewPacket, verifyReviewStamp, writeReviewStamp } from '../core/review-pack.mjs';
 import {
+  clearHandoff,
+  formatHandoffMarkdown,
+  loadHandoff,
+  runPulseHookStdin,
+  runSessionStartHookStdin,
+  runStopHookStdin,
+  saveHandoff,
+} from '../core/session-memory.mjs';
+import {
   checkTaskVerification,
   getTaskScope,
   lockTaskScope,
@@ -63,6 +72,7 @@ function printHelp() {
   aegis task status [--json] [--cwd <dir>]
   aegis task unlock [--cwd <dir>]
   aegis task verify [--staged] [--cmd <command>] [-- <command...>] [--cwd <dir>]
+  aegis handoff [save | show | clear] [--summary <text>] [--done "a;b"] [--next "c;d"] [--notes <text>] [--shared] [--json] [--cwd <dir>]
   aegis baseline [--save | --shrink | --check] [--force] [--json] [--cwd <dir>]
   aegis learn [add] --title <title> [--reason <text>] [--lesson <text>] [--forbid <regex>] [--pair <A:B>] [--freeze <path>] [--domain <general|backend|frontend|collaboration|workflow>] [--global | --project] [--cwd <dir>] [--home <dir>]
   aegis learn list [--project | --global | --all] [--json] [--cwd <dir>] [--home <dir>]
@@ -73,7 +83,7 @@ function printHelp() {
   aegis doctor [--home <dir>] [--json]
   aegis install-global [--dry-run] [--home <dir>]
   aegis uninstall-global [--dry-run] [--home <dir>]
-  aegis hook pre-tool-use [--readonly] [--cwd <dir>] [--home <dir>]
+  aegis hook <pre-tool-use | session-start | pre-invocation | user-prompt-submit | stop> [--readonly] [--host <antigravity|claude>] [--cwd <dir>] [--home <dir>]
 `);
 }
 
@@ -95,15 +105,84 @@ async function main() {
 
   if (cmd === 'hook') {
     const sub = positionals[1] || 'pre-tool-use';
+    const explicitCwd = flags.cwd ? path.resolve(String(flags.cwd)) : undefined;
+    const explicitHost = typeof flags.host === 'string' ? flags.host : undefined;
     if (sub === 'pre-tool-use') {
       await runPreToolHookStdin({
         readonly: Boolean(flags.readonly),
-        cwd: flags.cwd ? path.resolve(String(flags.cwd)) : undefined,
+        cwd: explicitCwd,
         homeDir,
       });
       return;
     }
+    if (sub === 'session-start') {
+      await runSessionStartHookStdin({
+        readonly: Boolean(flags.readonly),
+        cwd: explicitCwd,
+        homeDir,
+        host: explicitHost,
+      });
+      return;
+    }
+    if (sub === 'pre-invocation' || sub === 'user-prompt-submit' || sub === 'pulse') {
+      await runPulseHookStdin({
+        readonly: Boolean(flags.readonly),
+        cwd: explicitCwd,
+        homeDir,
+        host: explicitHost,
+      });
+      return;
+    }
+    if (sub === 'stop') {
+      await runStopHookStdin({
+        readonly: Boolean(flags.readonly),
+        cwd: explicitCwd,
+        homeDir,
+        host: explicitHost,
+      });
+      return;
+    }
     console.error(`未知 hook 子命令: ${sub}`);
+    process.exitCode = 2;
+    return;
+  }
+
+  if (cmd === 'handoff') {
+    const sub = positionals[1] || 'save';
+    if (sub === 'show') {
+      const handoff = loadHandoff(cwd);
+      if (flags.json) {
+        console.log(JSON.stringify(handoff, null, 2));
+        return;
+      }
+      if (!handoff) {
+        console.log('[HANDOFF EMPTY] 当前无跨窗口交接单');
+        return;
+      }
+      console.log(handoff.rawMarkdown || formatHandoffMarkdown(handoff));
+      return;
+    }
+    if (sub === 'clear') {
+      const res = clearHandoff(cwd, { shared: Boolean(flags.shared) });
+      console.log(
+        res.removed
+          ? `[HANDOFF CLEARED] 已清理跨窗口交接单: ${res.paths.join(', ')}`
+          : '[OK] 当前无跨窗口交接单'
+      );
+      return;
+    }
+    if (sub === 'save') {
+      const res = saveHandoff(cwd, {
+        summary: typeof flags.summary === 'string' ? flags.summary : '',
+        done: typeof flags.done === 'string' ? flags.done : '',
+        next: typeof flags.next === 'string' ? flags.next : '',
+        notes: typeof flags.notes === 'string' ? flags.notes : '',
+        shared: Boolean(flags.shared),
+      });
+      console.log(`[HANDOFF SAVED] 已保存跨窗口进度胶囊: ${res.mdPath}`);
+      return;
+    }
+    console.error(`未知 handoff 子命令: ${sub}`);
     process.exitCode = 2;
     return;
   }

@@ -60,6 +60,29 @@ export {
   scanSecretsInText,
 } from './core/secret-guard.mjs';
 export {
+  gitExec,
+  hasHeadCommit,
+  listUntrackedFiles,
+  resolveGitDir,
+} from './core/git-utils.mjs';
+export {
+  buildMemoryCapsule,
+  clearHandoff,
+  detectLifecycleHost,
+  evaluatePulseHook,
+  evaluateSessionStartHook,
+  evaluateStopHook,
+  formatHandoffMarkdown,
+  getHandoffPaths,
+  loadHandoff,
+  resolveHookWorkspace,
+  runPulseHookStdin,
+  runSessionStartHookStdin,
+  runStopHookStdin,
+  saveHandoff,
+  truncateUtf8,
+} from './core/session-memory.mjs';
+export {
   checkTaskVerification,
   getTaskScope,
   getTaskScopePath,

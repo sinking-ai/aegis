@@ -43,10 +43,16 @@ function checkFileSafeFindings(filePath, findings) {
 export function runDoctor(options = {}) {
   const homeDir = options.homeDir || os.homedir();
 
+  const agyHooksPath = path.join(homeDir, '.gemini', 'config', 'plugins', 'aegis', 'hooks.json');
+  const claudeSettingsPath = path.join(homeDir, '.claude', 'settings.json');
+
   const agentMounts = {
     antigravityPlugin: fs.existsSync(
       path.join(homeDir, '.gemini', 'config', 'plugins', 'aegis', 'plugin.json')
     ),
+    antigravityLifecycleHooks:
+      fs.existsSync(agyHooksPath) &&
+      fs.readFileSync(agyHooksPath, 'utf8').includes('aegis-lifecycle'),
     codexGlobalRules:
       fs.existsSync(path.join(homeDir, '.codex', 'AGENTS.md')) &&
       fs.readFileSync(path.join(homeDir, '.codex', 'AGENTS.md'), 'utf8').includes('aegis'),
@@ -56,6 +62,9 @@ export function runDoctor(options = {}) {
     claudeAuditorAgent: fs.existsSync(
       path.join(homeDir, '.claude', 'agents', 'code-auditor.md')
     ),
+    claudeLifecycleHooks:
+      fs.existsSync(claudeSettingsPath) &&
+      fs.readFileSync(claudeSettingsPath, 'utf8').includes('hook stop'),
   };
 
   const securityFindings = [];
@@ -114,9 +123,15 @@ export function formatDoctorReport(report) {
   lines.push('');
   lines.push('1. 三端挂载状态:');
   lines.push(`   - Antigravity 全局插件: ${report.agentMounts.antigravityPlugin ? '已挂载' : '未挂载'}`);
+  lines.push(
+    `   - Antigravity 防失忆钩子: ${report.agentMounts.antigravityLifecycleHooks ? '已激活 (SessionStart/PreInvocation/Stop)' : '未启用'}`
+  );
   lines.push(`   - Codex 全局规则:       ${report.agentMounts.codexGlobalRules ? '已挂载' : '未挂载'}`);
   lines.push(`   - Claude 全局规则:      ${report.agentMounts.claudeGlobalRules ? '已挂载' : '未挂载'}`);
   lines.push(`   - Claude 只读审查官:    ${report.agentMounts.claudeAuditorAgent ? '已安装' : '未安装'}`);
+  lines.push(
+    `   - Claude 防失忆钩子:    ${report.agentMounts.claudeLifecycleHooks ? '已激活 (SessionStart/UserPromptSubmit/Stop)' : '未启用'}`
+  );
   lines.push('');
   lines.push('2. 开源 CLI 可用性:');
   for (const t of report.cliTools) {

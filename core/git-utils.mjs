@@ -1,13 +1,27 @@
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 
 export function gitExec(cwd, args) {
   return execFileSync('git', args, {
     cwd,
     encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: 20 * 1024 * 1024,
   });
+}
+
+export function listUntrackedFiles(cwd) {
+  try {
+    const out = gitExec(cwd, ['ls-files', '--others', '--exclude-standard']);
+    return out
+      .split('\n')
+      .map((line) => line.trim().replace(/\\/g, '/'))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
 }
 
 export function resolveGitDir(cwd) {
@@ -44,8 +58,27 @@ export function computeDiffHash(cwd, { staged = true } = {}) {
         .join('\n')
     : status;
 
+  const untrackedDigest = staged
+    ? ''
+    : listUntrackedFiles(cwd)
+        .map((rel) => {
+          const abs = path.join(cwd, rel);
+          try {
+            const st = fs.statSync(abs);
+            if (!st.isFile()) return `untracked:${rel}:nonfile`;
+            if (st.size <= 2 * 1024 * 1024) {
+              const sha = crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
+              return `untracked:${rel}:${st.size}:${sha}`;
+            }
+            return `untracked:${rel}:${st.size}:${Math.trunc(st.mtimeMs)}`;
+          } catch {
+            return `untracked:${rel}:missing`;
+          }
+        })
+        .join('\n');
+
   return crypto
     .createHash('sha256')
-    .update(relevantStatus + '\n---\n' + diff, 'utf8')
+    .update(relevantStatus + '\n---\n' + diff + (untrackedDigest ? '\n---\n' + untrackedDigest : ''), 'utf8')
     .digest('hex');
 }

@@ -52,6 +52,14 @@ export const DEFAULT_CONFIG = Object.freeze({
   pairedSync: [],
   learnedForbidPatterns: [],
   forbidCodePatterns: ["username\\s*===\\s*['\"]admin['\"]"],
+  lifecycle: {
+    sessionStart: true,
+    pulseRefresher: true,
+    stopGate: true,
+    pulseEveryInvocations: 12,
+    pulseEverySteps: 40,
+    maxCapsuleBytes: 1500,
+  },
 });
 
 export function loadGuardrailsConfig(cwd, options = {}) {
@@ -116,6 +124,10 @@ export function loadGuardrailsConfig(cwd, options = {}) {
     sql: {
       ...DEFAULT_CONFIG.sql,
       ...(userCfg.sql || {}),
+    },
+    lifecycle: {
+      ...DEFAULT_CONFIG.lifecycle,
+      ...(userCfg.lifecycle || {}),
     },
   };
 }

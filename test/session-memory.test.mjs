@@ -1,0 +1,286 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { learnRule } from '../core/learn.mjs';
+import {
+  clearHandoff,
+  evaluatePulseHook,
+  evaluateSessionStartHook,
+  evaluateStopHook,
+  loadHandoff,
+  saveHandoff,
+} from '../core/session-memory.mjs';
+import { lockTaskScope, recordTaskVerification } from '../core/task-scope.mjs';
+
+function makeTmpDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function initGitRepo(dir) {
+  execFileSync('git', ['init'], { cwd: dir, stdio: 'pipe' });
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir, stdio: 'pipe' });
+  execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir, stdio: 'pipe' });
+}
+
+test('session-memory A (跨窗口防失忆): handoff 进度胶囊 + SessionStart 双向注入 + 占位符过滤与密钥脱敏', () => {
+  const pkgRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const cliPath = path.join(pkgRoot, 'bin', 'aegis.mjs');
+  const fakeHome = makeTmpDir('aegis-sm-a-home-');
+  const repo = makeTmpDir('aegis-sm-a-repo-');
+  try {
+    initGitRepo(repo);
+    fs.writeFileSync(
+      path.join(repo, '.guardrails.json'),
+      JSON.stringify({ projectScope: 'backend', frozenPaths: ['legacy/'] })
+    );
+    fs.writeFileSync(
+      path.join(repo, 'AGENTS.md'),
+      [
+        '# Demo Repo',
+        '| 能力域 | 本项目唯一标准入口 | 禁止的旁路写法 |',
+        '| :--- | :--- | :--- |',
+        '| 对象存储与路径 | `<填写存储路由封装>` | `<旁路>` |',
+        '| 数据库短事务 | `pkg/db.WithShortTx` | `长事务` |',
+        '- **L1**：`go test ./...`',
+      ].join('\n'),
+      'utf8'
+    );
+    execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' });
+    execFileSync('git', ['commit', '-m', 'chore(init): seed repo'], { cwd: repo, stdio: 'pipe' });
+
+    lockTaskScope(repo, { name: 'refund-api', allow: 'internal/order', type: 'feat' });
+    learnRule({
+      cwd: repo,
+      target: 'project',
+      domain: 'backend',
+      title: '禁止手写裸 SQL 拼接',
+      reason: '必须走 sqlc 参数化查询',
+      forbidPattern: 'fmt\\.Sprintf\\("SELECT',
+    });
+
+    const leakSecret = ['ghp', 'A1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q7R8'].join('_');
+    const saved = saveHandoff(repo, {
+      summary: `完成领域退款校验，token=${leakSecret}`,
+      done: 'Domain refund window;Port interface',
+      next: 'Implement Postgres repo;Add L2 integration test',
+      notes: '不要修改 legacy/',
+    });
+    assert.equal(saved.handoff.summary.includes(leakSecret), false, 'Handoff must redact secrets');
+    assert.match(saved.handoff.summary, /\*{4}\[REDACTED\]/);
+    const statusOut = execFileSync('git', ['status', '--porcelain'], { cwd: repo, encoding: 'utf8' }).trim();
+    assert.equal(statusOut.includes('HANDOFF'), false);
+
+    // 1. 无工作区时 SessionStart 返回空对象
+    const noWsRes = evaluateSessionStartHook({ conversationId: 'no-ws' }, { homeDir: fakeHome });
+    assert.deepEqual(noWsRes.response, {});
+
+    // 2. Antigravity SessionStart 注入 <= 1500 字节且包含标准件、任务锁、交接单、踩坑教训（跳过 <填写...> 占位符）
+    const agyStart = evaluateSessionStartHook(
+      { conversationId: 'conv-agy-1', workspacePaths: [repo] },
+      { homeDir: fakeHome }
+    );
+    const injected = agyStart.response.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.equal(Buffer.byteLength(injected, 'utf8') <= 1500, true);
+    assert.match(injected, /pkg\/db\.WithShortTx/);
+    assert.equal(injected.includes('<填写存储路由封装>'), false);
+    assert.match(injected, /refund-api/);
+    assert.match(injected, /Implement Postgres repo/);
+    assert.match(injected, /禁止手写裸 SQL 拼接/);
+
+    // 3. Claude Code SessionStart 返回 hookSpecificOutput.additionalContext
+    const claudeStart = evaluateSessionStartHook(
+      { session_id: 'claude-sess-1', hook_event_name: 'SessionStart', cwd: repo },
+      { homeDir: fakeHome }
+    );
+    assert.equal(claudeStart.host, 'claude');
+    assert.equal(claudeStart.response.hookSpecificOutput.hookEventName, 'SessionStart');
+    assert.match(claudeStart.response.hookSpecificOutput.additionalContext, /refund-api/);
+
+    // 4. 验证 CLI `aegis handoff show` 与 `clear`
+    const showOut = execFileSync('node', [cliPath, 'handoff', 'show', '--cwd', repo], { encoding: 'utf8' });
+    assert.match(showOut, /Implement Postgres repo/);
+    execFileSync('node', [cliPath, 'handoff', 'clear', '--cwd', repo], { encoding: 'utf8' });
+    assert.equal(loadHandoff(repo), null);
+    assert.deepEqual(clearHandoff(repo).removed, false);
+  } finally {
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('session-memory B (历史对话脉冲唤醒与零干扰): 历史老窗口首次唤醒、Turn1 零重复、12轮脉冲与压缩重锚', () => {
+  const fakeHome = makeTmpDir('aegis-sm-b-home-');
+  const repo = makeTmpDir('aegis-sm-b-repo-');
+  try {
+    initGitRepo(repo);
+    fs.writeFileSync(
+      path.join(repo, '.guardrails.json'),
+      JSON.stringify({ projectScope: 'backend', lifecycle: { pulseEveryInvocations: 12 } })
+    );
+    execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' });
+    execFileSync('git', ['commit', '-m', 'chore(init): seed repo'], { cwd: repo, stdio: 'pipe' });
+
+    // 1. 新会话走过 SessionStart 后，Turn 1 PreInvocation 必须静默不重复注入
+    const ss = evaluateSessionStartHook(
+      { conversationId: 'fresh-conv-1', workspacePaths: [repo] },
+      { homeDir: fakeHome }
+    );
+    assert.equal(Boolean(ss.injectText), true);
+
+    const turn1 = evaluatePulseHook(
+      { conversationId: 'fresh-conv-1', workspacePaths: [repo], invocationNum: 1, initialNumSteps: 2 },
+      { homeDir: fakeHome }
+    );
+    assert.equal(turn1.triggered, false);
+    assert.deepEqual(turn1.response, {});
+
+    // 2. 第 2~11 轮保持 0 注入，不破坏 Prefix Cache
+    for (let inv = 2; inv <= 11; inv++) {
+      const mid = evaluatePulseHook(
+        { conversationId: 'fresh-conv-1', workspacePaths: [repo], invocationNum: inv, initialNumSteps: inv * 3 },
+        { homeDir: fakeHome }
+      );
+      assert.equal(mid.triggered, false);
+    }
+
+    // 3. 第 13 轮达到漂移间隔 (13 - 1 >= 12)，触发轻量脉冲锚点
+    const turn13 = evaluatePulseHook(
+      { conversationId: 'fresh-conv-1', workspacePaths: [repo], invocationNum: 13, initialNumSteps: 45 },
+      { homeDir: fakeHome }
+    );
+    assert.equal(turn13.triggered, true);
+    assert.equal(turn13.reason, 'long-session-drift-pulse');
+    assert.equal(turn13.mode, 'pulse');
+
+    // 4. 第 14 轮发生上下文压缩 (initialNumSteps 从 45 骤降到 6)，立即重锚
+    const turn14Compact = evaluatePulseHook(
+      { conversationId: 'fresh-conv-1', workspacePaths: [repo], invocationNum: 14, initialNumSteps: 6 },
+      { homeDir: fakeHome }
+    );
+    assert.equal(turn14Compact.triggered, true);
+    assert.equal(turn14Compact.reason, 'post-compaction-reanchor');
+
+    // 5. 第 15 轮外部新增了任务范围锁，立即检测指纹变化并注入最新锁范围
+    lockTaskScope(repo, { name: 'new-slice', allow: 'internal/billing' });
+    const turn15Scope = evaluatePulseHook(
+      { conversationId: 'fresh-conv-1', workspacePaths: [repo], invocationNum: 15, initialNumSteps: 10 },
+      { homeDir: fakeHome }
+    );
+    assert.equal(turn15Scope.triggered, true);
+    assert.equal(turn15Scope.reason, 'task-or-handoff-updated');
+    assert.match(turn15Scope.injectText, /internal\/billing/);
+
+    // 6. 挂载前就打开的“历史老对话”（从未运行过 SessionStart）：首次 PreInvocation 立即全量唤醒
+    const legacyWake = evaluatePulseHook(
+      { conversationId: 'legacy-old-chat-99', workspacePaths: [repo], invocationNum: 28, initialNumSteps: 90 },
+      { homeDir: fakeHome }
+    );
+    assert.equal(legacyWake.triggered, true);
+    assert.equal(legacyWake.reason, 'historical-session-wakeup');
+    assert.equal(legacyWake.mode, 'full');
+  } finally {
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('session-memory C (Stop 完工防漏检门禁): 拦截未跟踪脏代码、纯问答零打扰、防死循环与修复放行', () => {
+  const fakeHome = makeTmpDir('aegis-sm-c-home-');
+  const repo = makeTmpDir('aegis-sm-c-repo-');
+  try {
+    initGitRepo(repo);
+    fs.mkdirSync(path.join(repo, 'web/src/pages'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, '.guardrails.json'),
+      JSON.stringify({ projectScope: 'frontend' })
+    );
+    fs.writeFileSync(path.join(repo, 'web/src/pages/Home.tsx'), 'export const Home = () => null;\n');
+    execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' });
+    execFileSync('git', ['commit', '-m', 'chore(init): seed frontend repo'], { cwd: repo, stdio: 'pipe' });
+
+    // 1. 即使开窗时已有未提交改动，纯问答未新增任何改动时 Stop 绝不误报打扰
+    fs.writeFileSync(path.join(repo, 'web/src/pages/Home.tsx'), 'export const Home = () => "dirty";\n');
+    evaluateSessionStartHook({ conversationId: 'qa-conv', workspacePaths: [repo] }, { homeDir: fakeHome });
+    const qaStop = evaluateStopHook(
+      { conversationId: 'qa-conv', workspacePaths: [repo], terminationReason: 'NO_TOOL_CALL', continuationActive: false },
+      { homeDir: fakeHome }
+    );
+    assert.equal(qaStop.shouldBlock, false);
+    assert.equal(qaStop.response.decision, 'allow');
+
+    // 2. 在新会话内创建全新未跟踪违规文件（components/pages 绕过 services 裸调 fetch），Stop 必须拦停不准交差
+    fs.writeFileSync(path.join(repo, 'web/src/pages/Home.tsx'), 'export const Home = () => null;\n');
+    evaluateSessionStartHook({ conversationId: 'edit-conv', workspacePaths: [repo] }, { homeDir: fakeHome });
+    fs.writeFileSync(
+      path.join(repo, 'web/src/pages/Order.tsx'),
+      "export async function load() { return fetch('/api/orders'); }\n"
+    );
+
+    const blockAgy = evaluateStopHook(
+      { conversationId: 'edit-conv', workspacePaths: [repo], terminationReason: 'NO_TOOL_CALL', continuationActive: false },
+      { homeDir: fakeHome }
+    );
+    assert.equal(blockAgy.shouldBlock, true);
+    assert.equal(blockAgy.response.decision, 'continue');
+    assert.match(blockAgy.response.reason, /完工防忘门禁/);
+    assert.match(blockAgy.response.reason, /Order\.tsx/);
+
+    // 3. Claude 协议下返回 decision: "block"，且 continuationActive / stop_hook_active / USER_CANCELED 严格防死循环
+    const blockClaude = evaluateStopHook(
+      { session_id: 'claude-stop-1', cwd: repo, stop_hook_active: false },
+      { homeDir: fakeHome }
+    );
+    assert.equal(blockClaude.shouldBlock, true);
+    assert.equal(blockClaude.response.decision, 'block');
+
+    const loopGuardAgy = evaluateStopHook(
+      { conversationId: 'edit-conv', workspacePaths: [repo], terminationReason: 'NO_TOOL_CALL', continuationActive: true },
+      { homeDir: fakeHome }
+    );
+    assert.equal(loopGuardAgy.shouldBlock, false);
+    assert.equal(loopGuardAgy.response.decision, 'allow');
+
+    const loopGuardClaude = evaluateStopHook(
+      { session_id: 'claude-stop-1', cwd: repo, stop_hook_active: true },
+      { homeDir: fakeHome }
+    );
+    assert.equal(loopGuardClaude.shouldBlock, false);
+    assert.deepEqual(loopGuardClaude.response, {});
+
+    const canceledStop = evaluateStopHook(
+      { conversationId: 'edit-conv', workspacePaths: [repo], terminationReason: 'USER_CANCELED', continuationActive: false },
+      { homeDir: fakeHome }
+    );
+    assert.equal(canceledStop.shouldBlock, false);
+
+    // 4. 修复 Order.tsx 并启用 requireVerifiedTest 后，未跑 task verify 仍拦截，跑完 verify 后正式放行
+    fs.writeFileSync(
+      path.join(repo, 'web/src/pages/Order.tsx'),
+      "import { request } from '../services/request';\nexport const load = () => request('/api/orders');\n"
+    );
+    fs.writeFileSync(
+      path.join(repo, '.guardrails.json'),
+      JSON.stringify({ projectScope: 'frontend', requireVerifiedTest: true })
+    );
+    const missingVerifyStop = evaluateStopHook(
+      { conversationId: 'edit-conv-verify', workspacePaths: [repo], terminationReason: 'NO_TOOL_CALL' },
+      { homeDir: fakeHome }
+    );
+    assert.equal(missingVerifyStop.shouldBlock, true);
+    assert.match(missingVerifyStop.response.reason, /真实验收凭据/);
+
+    recordTaskVerification(repo, { command: 'node -e "process.exit(0)"' });
+    const passStop = evaluateStopHook(
+      { conversationId: 'edit-conv-verify', workspacePaths: [repo], terminationReason: 'NO_TOOL_CALL' },
+      { homeDir: fakeHome }
+    );
+    assert.equal(passStop.shouldBlock, false);
+    assert.equal(passStop.response.decision, 'allow');
+  } finally {
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
