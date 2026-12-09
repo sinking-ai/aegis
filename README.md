@@ -4,10 +4,10 @@
 
 # Aegis（神盾）
 
-**面向 Google Antigravity、Claude Code 与 Codex CLI 的零依赖离线 AI 编程护栏、整洁架构守卫与独立只读审查套件**
+**面向 Google Antigravity、Claude Code、Codex CLI、Pi Agent、DeepSeek Harness 及阿里 Qwen / 腾讯 CodeBuddy / Kimi / Trae / Qoder 等国内外 15+ AI 编程工具的零依赖离线工程护栏**
 
 <p align="center">
-  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.3.0" /></a>&nbsp;
+  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.4.0" /></a>&nbsp;
   <a href="#一快速开始"><img src="./assets/badges/node.svg" width="84" height="20" alt="node >= 20" /></a>&nbsp;
   <a href="./package.json"><img src="./assets/badges/deps.svg" width="112" height="20" alt="runtime deps 0" /></a>&nbsp;
   <a href="#九安全边界与零外联自证"><img src="./assets/badges/offline.svg" width="136" height="20" alt="sandbox 100% offline" /></a>&nbsp;
@@ -52,7 +52,7 @@ irm https://raw.githubusercontent.com/sinking-ai/aegis/main/install.ps1 | iex
 **源码克隆 & 先预览后挂载（推荐工程团队审阅后再装）：**
 ```bash
 git clone https://github.com/sinking-ai/aegis.git && cd aegis
-npm test                                    # 跑一遍 18 组内置单元、对抗绕过与防失忆生命周期测试
+npm test                                    # 跑一遍 21 组内置单元、多宿主与防失忆生命周期测试
 node ./bin/aegis.mjs doctor                 # 只读巡检本机三端配置、密钥风险与沙盒就绪度
 node ./bin/aegis.mjs install-global --dry-run
 node ./bin/aegis.mjs install-global
@@ -120,14 +120,14 @@ jobs:
 </details>
 
 > [!TIP]
-> **全宿主能力矩阵**
+> **全生态 4 通道矩阵（覆盖国内外 15+ 编程 Agent，按需嗅探零垃圾目录）**
 >
-> | 宿主环境 | 分端规则与子目录隔离 | `PreToolUse` 写前拦截 | 物理只读审查官 | Git 双门禁与 CI |
-> | :--- | :--- | :--- | :--- | :--- |
-> | **Google Antigravity** | 原生 `rules/AGENTS.md` + 前后端隔离卡 | 原生读写 + `apply_edits` MCP + 命令 | `agents/code-auditor.md` (`inheritMcp: false`) | `aegis check` + `check-commit` |
-> | **Claude Code** | `~/.claude/CLAUDE.md` | 无损合并 `~/.claude/settings.json` | `~/.claude/agents/code-auditor.md` | `aegis check` + `check-commit` |
-> | **Codex CLI** | `~/.codex/AGENTS.md` + `high` 推理档 | 无损合并 `~/.codex/hooks.json` | 独立只读会话 + `aegis review --packet` | `aegis check` + `check-commit` |
-> | **Cursor / 任意 Git 仓库** | 根 `AGENTS.md` + `server/` & `web/` | 便携 `.githooks/pre-commit` & `commit-msg` | `aegis review --packet` + `--stamp` | `.githooks/*` 自动卡点 |
+> | 适配通道 | 覆盖的国内外 Agent / IDE | 拦截与防失忆机制 | 挂载方式 |
+> | :--- | :--- | :--- | :--- |
+> | **通道 1：进程内直连 (`<0.5ms`)** | **Pi Agent (`pi-coding-agent`)**、**DeepSeek Harness (`DSH` Cordis)**、**OpenCode** | 直接 `import` 内存校验，零子进程开销（拦截 `tool_call` / `tools/pre-execute` / `tool.execute.before`） | `install-global` 自动嗅探 + `init --adapters pi,opencode` |
+> | **通道 2：标准 JSON Hook (`stdin/stdout`)** | **Antigravity**、**Claude Code**、**Codex CLI**、**Gemini CLI**、**阿里 Qwen Code**、**腾讯 CodeBuddy**、**通义灵码 / Qoder**、**心流 iFlow**、**Cline** | 5 种返回方言自适应（`antigravity` / `claude` / `gemini BeforeTool/AfterAgent` / `cline cancel+SEARCH-REPLACE`） | `install-global` 仅对已装宿主无损合并 `settings.json` |
+> | **通道 3：`Exit Code 2 + stderr`** | **月之暗面 Kimi Code CLI** (`~/.kimi-code/config.toml`) 及通用 CLI 钩子 | `--host exit2` 拦截写盘与 `Stop` 交差，退敏写入 `stderr` 并以退出码 `2` 硬阻断 | `install-global` 自动写入定界 `[[hooks]]` 区块 |
+> | **通道 4：单一事实源 + 薄指针 + Git 兜底** | **字节 Trae**、**文心快码 Comate**、**Cursor**、**Roo Code**、**Aider**、**Goose / Continue / OpenHands** | `AGENTS.md` 正文唯一事实源 + 目录隔离；**Aider 强制锁死 `git-commit-verify: true`** 防跳钩子 | `aegis init --adapters auto\|all\|trae,qoder,aider,...` |
 
 ---
 
@@ -348,9 +348,9 @@ aegis learn list
 
 | 命令与子命令 | 关键参数 | 说明 |
 | :--- | :--- | :--- |
-| `aegis install-global` | `--dry-run` `--home <dir>` | 一键落地 `~/.aegis/` 并安全挂载 Antigravity、Claude Code、Codex CLI（含防失忆钩子） |
-| `aegis uninstall-global` | `--dry-run` `--home <dir>` | 干净撤回三端挂载，**永久保留 `~/.aegis/custom/`** |
-| `aegis init` | `--scope auto\|backend\|frontend\|fullstack` `--force` `--dry-run` | 自动嗅探并按端精准裁剪规则、`AGENTS.md`、AST 与 `.githooks/*` |
+| `aegis install-global` | `--targets auto\|all\|<list>` `--dry-run` `--home <dir>` | 智能嗅探本机已装国内外 Agent（仅对存在宿主无损挂载，永久保留 `~/.aegis/custom/`） |
+| `aegis uninstall-global` | `--dry-run` `--home <dir>` | 干净撤回全生态宿主挂载与托管扩展，**永久保留 `~/.aegis/custom/`** |
+| `aegis init` | `--scope auto\|backend\|frontend\|fullstack` `--adapters auto\|all\|none\|<list>` `--force` | 按端纯净裁剪 `AGENTS.md`、`.guardrails.json`、AST 与 `.githooks/*`（可按需生成 Trae/Qoder/灵码/CodeBuddy/Comate/Cline/Aider/Pi/OpenCode 薄指针） |
 | `aegis task` | `lock --allow --forbid --name` · `status` · `unlock` · `verify -- <cmd>` | 动态白名单写前锁 + `.git/.aegis-verify.json` Diff 绑定实测凭据 |
 | `aegis handoff` | `save [--summary --done --next --notes --shared]` · `show [--json]` · `clear` | 保存/查看/清理跨窗口与压缩恢复进度胶囊（自动脱敏密钥） |
 | `aegis baseline` | `--save [--force]` · `--shrink` · `--check` `--json` | 存量历史债务基线棘轮（只准缩减不准膨胀） |
@@ -358,7 +358,7 @@ aegis learn list
 | `aegis check-commit` | `--file <path>` / `--message <text>` | `<type>(<scope>): <subject>` 格式 + 反水词 + `refactor+fix` 混提校验 |
 | `aegis review` | `--packet` · `--stamp [--require-test]` · `--verify-stamp` `--reviewer` | 打包只读审查上下文、签发/验证 Diff SHA-256 防篡改印章 |
 | `aegis learn` | `add [--forbid --pair --freeze --domain --project\|--global]` · `list` · `promote <id>` · `remove <id>` | 双层自进化经验库（自动防宽泛正则爆炸与防 `.aegis/` 自锁） |
-| `aegis hook` | `pre-tool-use` · `session-start` · `pre-invocation` · `user-prompt-submit` · `stop` | 多协议生命周期与工具拦截标准输入输出钩子适配器 |
+| `aegis hook` | `pre-tool-use` · `session-start` · `pre-invocation` · `user-prompt-submit` · `stop` (`--host antigravity\|claude\|gemini\|cline\|exit2`) | 多协议生命周期与工具拦截标准输入输出/退出码 2 适配器 |
 | `aegis doctor` | `--json` `--home <dir>` | 只读诊断三端挂载、生命周期防失忆钩子、12 类密钥脱敏风险与沙盒 |
 
 ### 6.2 `.guardrails.json` 全字段配置字典
@@ -437,6 +437,9 @@ import {
   evaluateSessionStartHook,
   evaluatePulseHook,
   evaluateStopHook,
+  createPiExtension,
+  createDshPlugin,
+  createOpenCodePlugin,
   saveHandoff,
   runGuardrailsCheck,
   validateCommitMessage,
@@ -465,6 +468,7 @@ import {
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **写盘前 `<5ms` 拦错 (`PreToolUse`)** | ✕（长对话必忘） | ✓（仅 1 个宿主） | ✕（仅事后扫描） | ✕（仅提交时） | **✓ Antigravity + Claude + Codex** |
 | **新窗口 / 历史长对话 / 压缩防失忆** | ✕（跨窗断片、长聊必忘） | 少见（或每轮硬塞破缓存） | ✕ | ✕ | **✓ SessionStart + 状态脉冲 + Stop + handoff** |
+| **国内外全生态覆盖与零底座税** | 靠手动同步多份文件 | 仅 1~2 个 CLI | 单语言生态依赖 | 二进制工具 | **✓ 15+ 国内外 Agent（4 通道 · 0 `npm` 依赖）** |
 | **抗软链 / Shell `>` / 护栏自改防作弊** | ✕ | 多半缺失 | ✕ | ✕ | **✓ 全链路穿透镜检查** |
 | **跨语言整洁架构 + 别名 + 环路 + `query/` 豁免** | ✕ | ✕ | ✓（各自单语言） | ✕ | **✓ Go/TS/Py 零依赖内置** |
 | **老项目 `Baseline` 债务缩减棘轮** | ✕ | ✕ | ✓ | ✕ | **✓ `.aegis/baseline.json`** |
@@ -517,7 +521,8 @@ Aegis 提供**“可审计的合规逃生舱”**，绝不允许无理由静默�
 aegis/
 ├── bin/aegis.mjs                      # 【CLI 总调度】check / check-commit / task / baseline / review / learn / init / doctor
 ├── core/                              # 【零依赖核心引擎】纯 Node.js >= 20 标准库，0 第三方依赖，0 内部环路
-│   ├── hook-router.mjs                #   ├── [事中硬拦] 三端协议自适应 + 护栏自保护 + 软链穿透 + Shell旁路 + Git分词
+│   ├── hook-router.mjs                #   ├── [事中硬拦] 5 方言自适应 + 护栏自保护 + 软链穿透 + Shell旁路 + Git分词
+│   ├── agent-adapters.mjs             #   ├── [进程直连] Pi Agent / DeepSeek Harness (DSH) / OpenCode <0.5ms 扩展桥
 │   ├── session-memory.mjs             #   ├── [防失忆环] SessionStart 唤醒 + 状态脉冲重锚 + Stop 完工门禁 + Handoff 胶囊
 │   ├── arch-guard.mjs                 #   ├── [向内依赖] 整洁架构 + tsconfig/go.mod 别名穿透 + DFS 循环依赖检测
 │   ├── task-scope.mjs                 #   ├── [任务范围] 动态 allowed_paths 物理锁 + Diff 绑定实测凭据 (.git/.aegis-verify.json)
@@ -542,12 +547,13 @@ aegis/
 ├── plugin.json & hooks.json           # 【原生插件壳】Antigravity 开箱挂载描述
 ├── rules/ & agents/ & skills/         # 【原生插件资产】全局规则、code-auditor 审查官及三大技能
 └── test/aegis.test.mjs                # 【全链路自测】15 组集成与对抗性绕过测试套件
-    & test/session-memory.test.mjs     #   └── 3 组防失忆生命周期钩子与跨窗口交接测试套件
+    ├── session-memory.test.mjs        #   ├── 3 组防失忆生命周期钩子与跨窗口交接测试套件
+    └── multi-agent.test.mjs           #   └── 3 组国内外 15+ Agent 协议与进程内扩展测试套件
 ```
 
 **2 分钟本地自测与离线审计：**
 ```bash
-npm test                                               # 跑通 18 组单元、对抗绕过与防失忆生命周期测试
+npm test                                               # 跑通 21 组单元、多宿主与防失忆生命周期测试
 node ./bin/aegis.mjs check --all --no-external         # Dogfood 自我门禁巡检
 node ./bin/aegis.mjs doctor                            # 只读宿主机状态与脱敏扫描
 npm pack --dry-run                                     # 核验零运行时依赖打包产物

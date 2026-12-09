@@ -1,6 +1,6 @@
 {
   "name": "aegis-guard",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Zero-dependency, kernel-offline AI coding guardrails, anti-amnesia lifecycle hooks, multi-protocol PreToolUse blocker, and read-only code review kit for Google Antigravity, Claude Code, and Codex CLI.",
   "type": "module",
   "main": "./index.mjs",

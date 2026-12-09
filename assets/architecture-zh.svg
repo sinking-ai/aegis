@@ -18,20 +18,20 @@
 
   <g font-family="ui-sans-serif, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" text-anchor="middle">
     <rect x="28" y="42" width="212" height="44" rx="8" fill="#0F1D32" stroke="#0284C7" stroke-width="1.2" />
-    <text x="134" y="61" fill="#E0F2FE" font-size="12.5" font-weight="700">Google Antigravity</text>
-    <text x="134" y="77" fill="#7DD3FC" font-size="10.5">原生 Plugin + apply_edits MCP Hook</text>
+    <text x="134" y="61" fill="#E0F2FE" font-size="12.5" font-weight="700">Antigravity / Claude / Gemini</text>
+    <text x="134" y="77" fill="#7DD3FC" font-size="10.5">JSON Hook · MCP / BeforeTool / Stop</text>
 
     <rect x="258" y="42" width="212" height="44" rx="8" fill="#0F1D32" stroke="#0284C7" stroke-width="1.2" />
-    <text x="364" y="61" fill="#E0F2FE" font-size="12.5" font-weight="700">Claude Code</text>
-    <text x="364" y="77" fill="#7DD3FC" font-size="10.5">settings.json Hook + code-auditor</text>
+    <text x="364" y="61" fill="#E0F2FE" font-size="12.5" font-weight="700">Pi / DeepSeek DSH / OpenCode</text>
+    <text x="364" y="77" fill="#7DD3FC" font-size="10.5">&lt;0.5ms 进程内扩展与 Cordis 拦截</text>
 
     <rect x="488" y="42" width="212" height="44" rx="8" fill="#0F1D32" stroke="#0284C7" stroke-width="1.2" />
-    <text x="594" y="61" fill="#E0F2FE" font-size="12.5" font-weight="700">Codex CLI</text>
-    <text x="594" y="77" fill="#7DD3FC" font-size="10.5">hooks.json + high 推理档对齐</text>
+    <text x="594" y="61" fill="#E0F2FE" font-size="12.5" font-weight="700">Qwen / CodeBuddy / Kimi / iFlow</text>
+    <text x="594" y="77" fill="#7DD3FC" font-size="10.5">settings.json &amp; exit code 2 协议</text>
 
     <rect x="718" y="42" width="214" height="44" rx="8" fill="#0F1D32" stroke="#0284C7" stroke-width="1.2" />
-    <text x="825" y="61" fill="#E0F2FE" font-size="12.5" font-weight="700">Cursor / Git Hooks / CI</text>
-    <text x="825" y="77" fill="#7DD3FC" font-size="10.5">.githooks + GitHub Actions 门禁</text>
+    <text x="825" y="61" fill="#E0F2FE" font-size="12.5" font-weight="700">Trae / Qoder / Cline / Aider / CI</text>
+    <text x="825" y="77" fill="#7DD3FC" font-size="10.5">薄指针 · 钩子 · Git &amp; Actions 兜底</text>
   </g>
 
   <!-- Down Arrows -->

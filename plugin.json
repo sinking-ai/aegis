@@ -1,7 +1,7 @@
 {
   "name": "aegis",
   "displayName": "Aegis — 全栈工程边界、内核断网门禁与独立只读审查套件",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Zero-dependency local guardrails: multi-protocol PreToolUse blocker, SessionStart/PreInvocation/Stop anti-amnesia hooks, kernel-offline git diff gate, and physically read-only code-auditor.",
   "license": "MIT",
   "disabled": false,

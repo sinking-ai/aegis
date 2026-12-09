@@ -711,7 +711,8 @@ flowchart TD
 ├── bin/
 │   └── aegis.mjs                # 全局统一 CLI 入口（软链至 ~/.local/bin/aegis）
 ├── core/
-│   ├── hook-router.mjs          # 多协议自适应 PreToolUse 拦截器（写前硬拦 + 护栏自保护 + 软链/Shell旁路防御 + 提交报文）
+│   ├── hook-router.mjs          # 多协议自适应 PreToolUse 拦截器（Antigravity/Claude/Gemini/Cline/Kimi exit2 + 抗绕过）
+│   ├── agent-adapters.mjs       # 进程内 <0.5ms 原生扩展桥（Pi Agent / DeepSeek Harness Cordis / OpenCode）
 │   ├── session-memory.mjs       # 全生命周期防失忆引擎（SessionStart 唤醒 + PreInvocation/UserPromptSubmit 脉冲 + Stop 门禁 + Handoff 胶囊）
 │   ├── arch-guard.mjs           # 零依赖整洁架构向内依赖守卫（含 tsconfig/go.mod 别名解析与跨文件循环依赖检测）
 │   ├── task-scope.mjs           # 任务级 allowed_paths 动态写前物理锁 & Diff 绑定实测通过凭据 (.git/.aegis-verify.json)
@@ -742,8 +743,8 @@ flowchart TD
 
 | 命令 | 谁来触发 | 核心动作与解决的痛点 |
 | :--- | :--- | :--- |
-| **`aegis install-global`** | 你在本机执行 1 次 | 自动把全局规则、多协议 `PreToolUse` 钩子、只读 `code-auditor` 与技能同步挂载到 `Antigravity`、`Codex`、`Claude Code`（升级/卸载完整保留 `~/.aegis/custom/` 个人经验库）。 |
-| **`aegis init [--scope auto\|backend\|frontend\|fullstack]`** | 进入任意新/老项目时执行 | 自动嗅探项目形态，按端纯净剪裁 `AGENTS.md`、`.guardrails.json`、`.ast-grep/rules/` 与 `lefthook.yml`（绝无跨端残留；全栈 Monorepo 自动在 `server/` 与 `web/` 等子目录双向投放隔离卡）并激活双 Git Hooks。 |
+| **`aegis install-global [--targets auto\|all]`** | 你在本机执行 1 次 | 智能嗅探本机已安装 Agent（装谁挂谁，绝不乱建空目录）：同步挂载 `Antigravity`、`Codex`、`Claude Code`、`Gemini CLI`、`Qwen Code`、`CodeBuddy`、`iFlow`、`Kimi CLI`、`Pi Agent`、`OpenCode`、`DeepSeek Harness`（完整保留 `~/.aegis/custom/`）。 |
+| **`aegis init [--scope ...] [--adapters ...]`** | 进入任意新/老项目时执行 | 自动嗅探项目形态与仓内已用 IDE/CLI，按端纯净剪裁 `AGENTS.md`、`.guardrails.json`、AST 与 `.githooks/*`（可按需生成 Trae/Qoder/灵码/CodeBuddy/Comate/Cursor/Cline/Aider/Pi/OpenCode 薄指针，绝不重复拷贝规范正文）。 |
 | **`aegis check [--staged]`** | Agent 完工前 & `pre-commit` | 按 `projectScope` 运行 `0` 依赖分端红线引擎（通用冲突/断点/密钥 + 后端/前端分端规则 + 已沉淀 `0-Token` 红线），并在内核断网沙盒里并行调度本机已装的 `gitleaks`、`ast-grep`、`squawk`、`ruff`。 |
 | **`aegis check-commit`** | `PreToolUse` & `commit-msg` 钩子 | 物理核验 `<type>(<scope>): <subject>` 格式、标题 `<= 72` 字符、拦截 `fix bug` / `update` / `wip` 等敷衍水词，以及拦截 `refactor` 夹带 `fix` 混提。 |
 | **`aegis task lock / verify / unlock`** | 拆单开工、实测验收、提交后 | 按本次拆单 `allowed_paths` 激活 `.git/.aegis-task-scope.json` 写前物理锁（防止子代理/主代理越界改隔壁模块），并将实测通过的测试退出码与命令绑定到当前 Diff 哈希（`.git/.aegis-verify.json`）。 |
