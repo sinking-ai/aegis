@@ -150,6 +150,32 @@ function getFileStatusList(cwd, staged) {
   });
 }
 
+const PKG_JSON_META_KEYS = new Set([
+  'name',
+  'version',
+  'description',
+  'license',
+  'author',
+  'homepage',
+  'repository',
+  'bugs',
+  'private',
+  'type',
+  'main',
+  'module',
+  'browser',
+  'types',
+  'typings',
+  'unpkg',
+  'jsdelivr',
+  'packageManager',
+  'node',
+  'npm',
+  'pnpm',
+  'yarn',
+  'bun',
+]);
+
 function checkAddedDependencyLine(file, line) {
   const base = path.basename(file);
   const trimmed = line.trim();
@@ -158,7 +184,11 @@ function checkAddedDependencyLine(file, line) {
     return /^\t?[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\/[^\s]+\s+v\d+/.test(line);
   }
   if (base === 'package.json') {
-    return /^"[^"]+"\s*:\s*"[\^~>=<\d]/.test(trimmed);
+    const match = trimmed.match(/^"([^"]+)"\s*:\s*"([^"]+)"/);
+    if (!match) return false;
+    const [, key, value] = match;
+    if (PKG_JSON_META_KEYS.has(key)) return false;
+    return /^(?:workspace:|catalog:|npm:|file:|link:|git(?:\+https?)?:|github:|[\^~>=<*]\s*\d|\d+\.\d+)/.test(value);
   }
   if (base === 'requirements.txt') {
     return /^[a-zA-Z0-9_.-]+(?:[=<>!~]=|$)/.test(trimmed);

@@ -640,7 +640,7 @@ export function scanArchitectureContent(relPath, content, archConfig, options = 
 
     if (isInnerLayer && isForbiddenTechPackage(item.spec, cfg.forbiddenTechPackages)) {
       errors.push(
-        `[整洁架构依赖倒置 - 技术侵入内核] ${normPath} (${sourceLayer.kind} 层) 严禁引用外部框架/ORM/数据库/SDK "${item.spec}"；请在 ports 层声明接口并移至外层 infra/adapter 实现，由程序入口注入。`
+        `[整洁架构依赖倒置 - 技术侵入内核] ${normPath} (${sourceLayer.kind} 内核层) 禁止直接耦合带外部 I/O 的框架/ORM/数据库/云 SDK "${item.spec}"（纯内存开源辅助库如 uuid/decimal/zod 等不受限）；请将其移至外层 infra/adapter（或纯查询 query/）实现并通过 ports 接口注入（特殊兼容可在同行附 reason: 说明）。`
       );
       continue;
     }

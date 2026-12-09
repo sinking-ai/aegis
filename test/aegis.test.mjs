@@ -803,12 +803,19 @@ test('arch-guard: 整洁架构向内依赖守卫、跨模块隔离、纯查询 C
     }
 
     // 2. PreToolUse 放行：ports 引 domain、usecase 引 domain & ports、cmd 入口注入外层、query/ 纯查询、*_test.go 单测
+    //    以及：domain/ 自由使用纯内存开源辅助库（uuid/decimal/zod/dayjs/lodash/pydantic），infra/adapter 自由调用云 SDK & HTTP
     for (const [relPath, snippet] of [
       ['internal/order/ports/repo.go', 'package ports\n\nimport "app/internal/order/domain"\n'],
       ['internal/order/usecase/create.go', 'package usecase\n\nimport (\n\t"app/internal/order/domain"\n\t"app/internal/order/ports"\n)\n'],
       ['cmd/api/main.go', 'package main\n\nimport (\n\t"github.com/gin-gonic/gin"\n\t"app/internal/order/infra"\n\t"app/internal/order/usecase"\n)\n'],
       ['internal/order/query/order_list_query.go', 'package query\n\nimport "gorm.io/gorm"\n'],
       ['internal/order/usecase/create_test.go', 'package usecase\n\nimport "gorm.io/gorm"\n'],
+      ['internal/order/domain/money.go', 'package domain\n\nimport (\n\t"github.com/google/uuid"\n\t"github.com/shopspring/decimal"\n)\n'],
+      ['modules/billing/domain/validator.ts', "import { z } from 'zod';\nimport Decimal from 'decimal.js';\nimport dayjs from 'dayjs';\nimport { cloneDeep } from 'lodash';\n"],
+      ['modules/billing/domain/rule.py', 'from pydantic import BaseModel\n'],
+      ['internal/order/infra/sms_gateway.go', 'package infra\n\nimport "github.com/aliyun/alibaba-cloud-sdk-go/services/dysmsapi"\n'],
+      ['modules/storage/adapter/s3_client.ts', "import { S3Client } from '@aws-sdk/client-s3';\nimport axios from 'axios';\n"],
+      ['modules/storage/infra/oss_adapter.py', 'import oss2\n'],
     ]) {
       const res = evaluatePreToolHook(
         {
@@ -850,6 +857,27 @@ test('arch-guard: 整洁架构向内依赖守卫、跨模块隔离、纯查询 C
     execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' });
     const cleanDiff = runGuardrailsCheck(repo, { staged: true, runExternalCli: false });
     assert.equal(cleanDiff.ok, true, `Expected pass for query/ + main.go, got: ${cleanDiff.errors.join('; ')}`);
+
+    // 4. package.json 仅改 version / engines.node 不误报依赖变更，仅新增真实第三方包时触发 WARN 提醒
+    fs.writeFileSync(
+      path.join(repo, 'package.json'),
+      JSON.stringify({ name: 'demo', version: '1.2.1', engines: { node: '>=20.0.0' } }, null, 2) + '\n'
+    );
+    execFileSync('git', ['add', 'package.json'], { cwd: repo, stdio: 'pipe' });
+    const metaOnlyCheck = runGuardrailsCheck(repo, { staged: true, runExternalCli: false });
+    assert.equal(metaOnlyCheck.warnings.some((w) => w.includes('依赖变更提醒')), false);
+
+    fs.writeFileSync(
+      path.join(repo, 'package.json'),
+      JSON.stringify(
+        { name: 'demo', version: '1.2.1', engines: { node: '>=20.0.0' }, dependencies: { zod: '^3.23.8' } },
+        null,
+        2
+      ) + '\n'
+    );
+    execFileSync('git', ['add', 'package.json'], { cwd: repo, stdio: 'pipe' });
+    const realDepCheck = runGuardrailsCheck(repo, { staged: true, runExternalCli: false });
+    assert.equal(realDepCheck.warnings.some((w) => w.includes('依赖变更提醒') && w.includes('zod')), true);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
