@@ -2,9 +2,139 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildPortableRepoBridgeSource } from './agent-adapters.mjs';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TPL_DIR = path.join(ROOT_DIR, 'templates');
+
+export const SUPPORTED_REPO_ADAPTERS = Object.freeze([
+  'trae',
+  'qoder',
+  'lingma',
+  'codebuddy',
+  'comate',
+  'cursor',
+  'cline',
+  'roo',
+  'aider',
+  'pi',
+  'opencode',
+]);
+
+const ADAPTER_MARKER_DIRS = Object.freeze({
+  trae: '.trae',
+  qoder: '.qoder',
+  lingma: '.lingma',
+  codebuddy: '.codebuddy',
+  comate: '.comate',
+  cursor: '.cursor',
+  cline: '.clinerules',
+  roo: '.roo',
+  aider: '.aider.conf.yml',
+  pi: '.pi',
+  opencode: '.opencode',
+});
+
+const THIN_RULE_POINTERS = Object.freeze({
+  trae: {
+    file: '.trae/rules/aegis.md',
+    frontmatter: 'alwaysApply: true',
+    title: 'Trae',
+  },
+  qoder: {
+    file: '.qoder/rules/aegis.md',
+    frontmatter: 'alwaysApply: true',
+    title: 'Qoder',
+  },
+  lingma: {
+    file: '.lingma/rules/aegis.md',
+    frontmatter: 'alwaysApply: true',
+    title: 'Tongyi Lingma',
+  },
+  codebuddy: {
+    file: '.codebuddy/rules/aegis.md',
+    frontmatter: 'alwaysApply: true',
+    title: 'CodeBuddy',
+  },
+  comate: {
+    file: '.comate/rules/aegis.mdr',
+    frontmatter: 'alwaysApply: true',
+    title: 'Comate',
+  },
+  cursor: {
+    file: '.cursor/rules/aegis.mdc',
+    frontmatter: 'alwaysApply: true',
+    title: 'Cursor',
+  },
+  roo: {
+    file: '.roo/rules/aegis.md',
+    frontmatter: '',
+    title: 'Roo Code',
+  },
+  cline: {
+    file: '.clinerules/00-aegis.md',
+    frontmatter: '',
+    title: 'Cline',
+  },
+});
+
+function resolveRepoAdapters(cwd, rawAdapters = 'auto') {
+  const opt = String(rawAdapters || 'auto').trim().toLowerCase();
+  if (!opt || opt === 'none' || opt === 'false') return [];
+  if (opt === 'all') return [...SUPPORTED_REPO_ADAPTERS];
+  if (opt === 'auto') {
+    return SUPPORTED_REPO_ADAPTERS.filter((name) =>
+      fs.existsSync(path.join(cwd, ADAPTER_MARKER_DIRS[name]))
+    );
+  }
+  const requested = opt
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const name of requested) {
+    if (!SUPPORTED_REPO_ADAPTERS.includes(name)) {
+      throw new Error(
+        `未知仓库适配器 "${name}"，可选值: auto, all, none, ${SUPPORTED_REPO_ADAPTERS.join(', ')}`
+      );
+    }
+  }
+  return Array.from(new Set(requested));
+}
+
+function buildThinRuleCard(spec, projectName, stack) {
+  const subdirs = [
+    ...(stack.backendSubdirs || []).map((s) => `\`${s}/AGENTS.md\``),
+    ...(stack.frontendSubdirs || []).map((s) => `\`${s}/AGENTS.md\``),
+  ];
+  const header = spec.frontmatter
+    ? `---\ndescription: Aegis ${projectName} 工程护栏与标准件索引 (${spec.title})\n${spec.frontmatter}\n---\n\n`
+    : '';
+  return (
+    `${header}# Aegis Guardrails Pointer (${spec.title})\n\n` +
+    `- 动笔前必读唯一事实源：根目录 [AGENTS.md](../../AGENTS.md)` +
+    (subdirs.length ? ` 及按端隔离子卡：${subdirs.join('、')}` : '') +
+    `\n- 写前范围锁与验证：\`aegis task lock --allow ...\` · \`aegis task verify -- <cmd>\` · \`aegis check --staged\`\n` +
+    `- 切窗或 \`/compact\` 前交接：\`aegis handoff save --summary "..." --next "..."\`\n`
+  );
+}
+
+function buildPortableClineHookScript(cliInvocation, fallbackJson) {
+  return `#!/bin/sh
+set -eu
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+if command -v aegis >/dev/null 2>&1; then
+  exec aegis ${cliInvocation}
+elif [ -f "$HOME/.aegis/bin/aegis.mjs" ]; then
+  exec node "$HOME/.aegis/bin/aegis.mjs" ${cliInvocation}
+elif [ -f "$HOME/.gemini/config/plugins/aegis/bin/aegis.mjs" ]; then
+  exec node "$HOME/.gemini/config/plugins/aegis/bin/aegis.mjs" ${cliInvocation}
+elif [ -f "$repo_root/bin/aegis.mjs" ]; then
+  exec node "$repo_root/bin/aegis.mjs" ${cliInvocation}
+else
+  printf '%s\\n' '${fallbackJson}'
+fi
+`;
+}
 
 const FRONTEND_SUBDIR_CANDIDATES = ['web', 'frontend', 'client', 'mobile', 'miniapp'];
 const BACKEND_SUBDIR_CANDIDATES = ['server', 'backend'];
@@ -275,8 +405,9 @@ fi
 }
 
 export function initProject(cwd, options = {}) {
-  const { force = false, dryRun = false, scope = 'auto' } = options;
-  const actions = { written: [], skipped: [], notes: [], scope: 'fullstack' };
+  const { force = false, dryRun = false, scope = 'auto', adapters = 'auto' } = options;
+  const enabledAdapters = resolveRepoAdapters(cwd, adapters);
+  const actions = { written: [], skipped: [], notes: [], scope: 'fullstack', adapters: enabledAdapters };
   const projectName = path.basename(cwd);
   const stack = detectProjectStack(cwd, scope);
   actions.scope = stack.scope;
@@ -397,6 +528,60 @@ export function initProject(cwd, options = {}) {
     actions.notes.push('已设置 Git core.hooksPath = .githooks (pre-commit + commit-msg)');
   } else {
     actions.notes.push('当前目录尚未 git init，已跳过 core.hooksPath 绑定');
+  }
+
+  for (const adapter of enabledAdapters) {
+    const pointer = THIN_RULE_POINTERS[adapter];
+    if (pointer) {
+      writeIfAllowed(
+        path.join(cwd, pointer.file),
+        buildThinRuleCard(pointer, projectName, stack),
+        { force, dryRun },
+        actions
+      );
+    }
+    if (adapter === 'cline') {
+      writeIfAllowed(
+        path.join(cwd, '.clinerules', 'hooks', 'PreToolUse'),
+        buildPortableClineHookScript('hook pre-tool-use --host cline', '{"cancel":false}'),
+        { force, dryRun, mode: 0o755 },
+        actions
+      );
+      writeIfAllowed(
+        path.join(cwd, '.clinerules', 'hooks', 'TaskStart'),
+        buildPortableClineHookScript('hook session-start --host cline', '{"cancel":false}'),
+        { force, dryRun, mode: 0o755 },
+        actions
+      );
+    } else if (adapter === 'aider') {
+      const aiderCfg = [
+        '# Aegis Aider Guardrail Configuration (prevents accidental --no-verify bypass)',
+        'read:',
+        '  - AGENTS.md',
+        'git-commit-verify: true',
+        'auto-lint: true',
+        'lint-cmd: aegis check --all --no-external',
+        '',
+      ].join('\n');
+      writeIfAllowed(path.join(cwd, '.aider.conf.yml'), aiderCfg, { force, dryRun }, actions);
+    } else if (adapter === 'pi') {
+      writeIfAllowed(
+        path.join(cwd, '.pi', 'extensions', 'aegis.mjs'),
+        buildPortableRepoBridgeSource('pi'),
+        { force, dryRun },
+        actions
+      );
+    } else if (adapter === 'opencode') {
+      writeIfAllowed(
+        path.join(cwd, '.opencode', 'plugins', 'aegis.mjs'),
+        buildPortableRepoBridgeSource('opencode'),
+        { force, dryRun },
+        actions
+      );
+    }
+  }
+  if (enabledAdapters.length > 0) {
+    actions.notes.push(`已生成仓库按需适配器薄指针: ${enabledAdapters.join(', ')}`);
   }
 
   return actions;

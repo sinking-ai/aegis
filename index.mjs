@@ -4,11 +4,29 @@ export {
   validateCommitMessage,
 } from './core/commit-check.mjs';
 export {
+  detectHookDialect,
   evaluatePreToolHook,
   formatPreToolResponse,
   loadRepoGuardrailsConfig,
   runPreToolHookStdin,
 } from './core/hook-router.mjs';
+export {
+  SUPPORTED_REPO_ADAPTERS,
+  detectProjectStack,
+  initProject,
+} from './core/init-project.mjs';
+export {
+  SUPPORTED_GLOBAL_TARGETS,
+  installGlobal,
+  uninstallGlobal,
+} from './core/install-global.mjs';
+export {
+  buildGlobalBridgeSource,
+  buildPortableRepoBridgeSource,
+  createDshPlugin,
+  createOpenCodePlugin,
+  createPiExtension,
+} from './core/agent-adapters.mjs';
 export {
   DEFAULT_CONFIG,
   loadGuardrailsConfig,
@@ -27,8 +45,6 @@ export {
   runOfflineSync,
   whichSync,
 } from './core/offline-runner.mjs';
-export { detectProjectStack, initProject } from './core/init-project.mjs';
-export { installGlobal, uninstallGlobal } from './core/install-global.mjs';
 export { formatDoctorReport, runDoctor } from './core/doctor.mjs';
 export {
   LEARNED_DOMAINS,

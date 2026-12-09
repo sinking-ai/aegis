@@ -79,11 +79,11 @@ function printHelp() {
   aegis learn promote <id> [--cwd <dir>] [--home <dir>]
   aegis learn remove <id> [--global | --project] [--cwd <dir>] [--home <dir>]
   aegis review [--packet | --stamp | --verify-stamp] [--staged] [--require-test] [--reviewer <name>] [--cwd <dir>]
-  aegis init [--scope <auto|backend|frontend|fullstack>] [--force] [--dry-run] [--cwd <dir>]
+  aegis init [--scope <auto|backend|frontend|fullstack>] [--adapters <auto|all|none|list>] [--force] [--dry-run] [--cwd <dir>]
   aegis doctor [--home <dir>] [--json]
-  aegis install-global [--dry-run] [--home <dir>]
+  aegis install-global [--targets <auto|all|list>] [--dry-run] [--home <dir>]
   aegis uninstall-global [--dry-run] [--home <dir>]
-  aegis hook <pre-tool-use | session-start | pre-invocation | user-prompt-submit | stop> [--readonly] [--host <antigravity|claude>] [--cwd <dir>] [--home <dir>]
+  aegis hook <pre-tool-use | session-start | pre-invocation | user-prompt-submit | stop> [--readonly] [--host <antigravity|claude|gemini|cline|exit2>] [--cwd <dir>] [--home <dir>]
 `);
 }
 
@@ -112,6 +112,7 @@ async function main() {
         readonly: Boolean(flags.readonly),
         cwd: explicitCwd,
         homeDir,
+        host: explicitHost,
       });
       return;
     }
@@ -437,10 +438,12 @@ async function main() {
 
   if (cmd === 'init') {
     const scope = typeof flags.scope === 'string' ? flags.scope : 'auto';
+    const adapters = typeof flags.adapters === 'string' ? flags.adapters : 'auto';
     const res = initProject(cwd, {
       force: Boolean(flags.force),
       dryRun: Boolean(flags['dry-run']),
       scope,
+      adapters,
     });
     console.log(
       flags['dry-run']
@@ -469,6 +472,7 @@ async function main() {
     const res = installGlobal({
       homeDir: typeof flags.home === 'string' ? path.resolve(flags.home) : undefined,
       dryRun: Boolean(flags['dry-run']),
+      targets: typeof flags.targets === 'string' ? flags.targets : 'auto',
     });
     console.log(res.dryRun ? '=== 全局挂载预览 (dry-run, 未修改磁盘) ===' : '=== 全局挂载完成 ===');
     for (const line of res.logs) console.log(`  - ${line}`);

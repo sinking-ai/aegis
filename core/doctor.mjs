@@ -107,9 +107,48 @@ export function runDoctor(options = {}) {
     }
   }
 
+  const hasFileText = (p, needle) => fs.existsSync(p) && fs.readFileSync(p, 'utf8').includes(needle);
+  const ecosystemMounts = {
+    geminiCli: {
+      detected: fs.existsSync(path.join(homeDir, '.gemini', 'settings.json')),
+      mounted: hasFileText(path.join(homeDir, '.gemini', 'settings.json'), 'aegis.mjs'),
+    },
+    qwenCode: {
+      detected: fs.existsSync(path.join(homeDir, '.qwen')),
+      mounted: hasFileText(path.join(homeDir, '.qwen', 'settings.json'), 'aegis.mjs'),
+    },
+    codeBuddy: {
+      detected: fs.existsSync(path.join(homeDir, '.codebuddy')),
+      mounted: hasFileText(path.join(homeDir, '.codebuddy', 'settings.json'), 'aegis.mjs'),
+    },
+    iflowCli: {
+      detected: fs.existsSync(path.join(homeDir, '.iflow')),
+      mounted: hasFileText(path.join(homeDir, '.iflow', 'settings.json'), 'aegis.mjs'),
+    },
+    kimiCli: {
+      detected: fs.existsSync(path.join(homeDir, '.kimi-code')),
+      mounted: hasFileText(path.join(homeDir, '.kimi-code', 'config.toml'), 'aegis-hooks-start'),
+    },
+    piAgent: {
+      detected: fs.existsSync(path.join(homeDir, '.pi')),
+      mounted: fs.existsSync(path.join(homeDir, '.pi', 'agent', 'extensions', 'aegis.mjs')),
+    },
+    openCode: {
+      detected: fs.existsSync(path.join(homeDir, '.config', 'opencode')),
+      mounted: fs.existsSync(path.join(homeDir, '.config', 'opencode', 'plugins', 'aegis.mjs')),
+    },
+    deepseekHarness: {
+      detected: fs.existsSync(path.join(homeDir, '.deepseek-harness')),
+      mounted:
+        fs.existsSync(path.join(homeDir, '.aegis', 'adapters', 'dsh-aegis.mjs')) ||
+        fs.existsSync(path.join(homeDir, '.deepseek-harness', 'plugins', 'aegis.mjs')),
+    },
+  };
+
   return {
     homeDir,
     agentMounts,
+    ecosystemMounts,
     securityFindings,
     cliTools,
     sandboxCheck,
@@ -132,6 +171,12 @@ export function formatDoctorReport(report) {
   lines.push(
     `   - Claude 防失忆钩子:    ${report.agentMounts.claudeLifecycleHooks ? '已激活 (SessionStart/UserPromptSubmit/Stop)' : '未启用'}`
   );
+  if (report.ecosystemMounts) {
+    const ecoPairs = Object.entries(report.ecosystemMounts)
+      .filter(([, v]) => v.detected || v.mounted)
+      .map(([k, v]) => `${k}=${v.mounted ? '已挂载' : '未挂载(已检测到宿主机)'}`);
+    lines.push(`   - 扩展国内外 Agent:     ${ecoPairs.length > 0 ? ecoPairs.join(', ') : '未检测到额外 Agent 安装'}`);
+  }
   lines.push('');
   lines.push('2. 开源 CLI 可用性:');
   for (const t of report.cliTools) {

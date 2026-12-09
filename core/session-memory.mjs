@@ -378,9 +378,25 @@ export function buildMemoryCapsule(cwd, options = {}) {
   return truncateUtf8(redactSecrets(lines.join('\n')), maxBytes);
 }
 
+const SUPPORTED_LIFECYCLE_HOSTS = new Set(['antigravity', 'claude', 'gemini', 'cline', 'exit2']);
+
 export function detectLifecycleHost(payload, options = {}) {
-  if (options.host === 'claude' || options.host === 'antigravity') {
+  if (typeof options.host === 'string' && SUPPORTED_LIFECYCLE_HOSTS.has(options.host)) {
     return options.host;
+  }
+  if (
+    payload &&
+    (payload.taskStart || payload.taskResume || payload.preToolUse || Array.isArray(payload.workspaceRoots))
+  ) {
+    return 'cline';
+  }
+  if (
+    payload &&
+    (payload.hook_event_name === 'BeforeAgent' ||
+      payload.hook_event_name === 'AfterAgent' ||
+      payload.hook_event_name === 'BeforeTool')
+  ) {
+    return 'gemini';
   }
   if (
     payload &&
@@ -413,6 +429,13 @@ export function resolveHookWorkspace(payload, options = {}) {
     payload.workspace_paths[0].trim()
   ) {
     return path.resolve(payload.workspace_paths[0]);
+  }
+  if (
+    Array.isArray(payload?.workspaceRoots) &&
+    typeof payload.workspaceRoots[0] === 'string' &&
+    payload.workspaceRoots[0].trim()
+  ) {
+    return path.resolve(payload.workspaceRoots[0]);
   }
   return null;
 }
@@ -525,14 +548,20 @@ function parseRawHookPayload(rawOrObj) {
 }
 
 function formatContextInjectResponse(host, text, claudeEventName) {
-  if (!text) return {};
-  if (host === 'claude') {
+  if (!text) return host === 'cline' ? { cancel: false } : {};
+  if (host === 'cline') {
+    return { cancel: false, contextModification: text };
+  }
+  if (host === 'claude' || host === 'gemini') {
     return {
       hookSpecificOutput: {
         hookEventName: claudeEventName,
         additionalContext: text,
       },
     };
+  }
+  if (host === 'exit2') {
+    return { text };
   }
   return {
     injectSteps: [
@@ -571,7 +600,7 @@ export function evaluateSessionStartHook(rawOrObj, options = {}) {
     homeDir: options.homeDir,
   });
 
-  const sessionId = String(payload.conversationId || payload.session_id || '');
+  const sessionId = String(payload.conversationId || payload.session_id || payload.taskId || '');
   if (sessionId) {
     const hashes = computeSafeRepoHashes(cwd);
     const steps = Number(payload.initialNumSteps || 0);
@@ -618,7 +647,7 @@ export function evaluatePulseHook(rawOrObj, options = {}) {
     return { host, triggered: false, reason: 'disabled', injectText: '', response: {} };
   }
 
-  const sessionId = String(payload.conversationId || payload.session_id || 'default-session');
+  const sessionId = String(payload.conversationId || payload.session_id || payload.taskId || 'default-session');
   const invocationNum = Number(payload.invocationNum || 0);
   const initialNumSteps = Number(payload.initialNumSteps || 0);
   const userPrompt = String(payload.lastUserInput || payload.prompt || '').trim();
@@ -715,13 +744,18 @@ export function evaluatePulseHook(rawOrObj, options = {}) {
 export function evaluateStopHook(rawOrObj, options = {}) {
   const payload = parseRawHookPayload(rawOrObj);
   const host = detectLifecycleHost(payload, options);
-  const allowStop = (reason = 'ok') => ({
-    shouldBlock: false,
-    host,
-    reason,
-    errors: [],
-    response: host === 'claude' ? {} : { decision: 'allow' },
-  });
+  const allowStop = (reason = 'ok') => {
+    let response = { decision: 'allow' };
+    if (host === 'claude' || host === 'exit2') response = {};
+    else if (host === 'cline') response = { cancel: false };
+    return {
+      shouldBlock: false,
+      host,
+      reason,
+      errors: [],
+      response,
+    };
+  };
 
   if (!payload) return allowStop('empty');
 
@@ -766,7 +800,7 @@ export function evaluateStopHook(rawOrObj, options = {}) {
 
   const hashes = computeSafeRepoHashes(cwd);
   const diffKey = `${hashes.worktreeHash}:${hashes.stagedHash}`;
-  const sessionId = String(payload.conversationId || payload.session_id || '');
+  const sessionId = String(payload.conversationId || payload.session_id || payload.taskId || '');
   const state = sessionId ? loadSessionState(cwd, sessionId) : null;
 
   if (
@@ -824,15 +858,18 @@ export function evaluateStopHook(rawOrObj, options = {}) {
     `[aegis 完工防忘门禁] 检测到当前工作区存在 ${allErrors.length} 项未通过的工程护栏或缺失的实测凭据，请修复并运行 \`aegis check --all\` 验证通过后再交付：\n${topErrors}${overflow}`
   );
 
+  let blockedResponse = { decision: 'continue', reason };
+  if (host === 'claude') blockedResponse = { decision: 'block', reason };
+  else if (host === 'gemini') blockedResponse = { decision: 'deny', reason };
+  else if (host === 'cline') blockedResponse = { cancel: true, errorMessage: reason };
+  else if (host === 'exit2') blockedResponse = { exitCode: 2, reason };
+
   return {
     shouldBlock: true,
     host,
     reason,
     errors: allErrors,
-    response:
-      host === 'claude'
-        ? { decision: 'block', reason }
-        : { decision: 'continue', reason },
+    response: blockedResponse,
   };
 }
 
@@ -851,17 +888,32 @@ function readStdinUtf8() {
 export async function runSessionStartHookStdin(options = {}) {
   const raw = await readStdinUtf8();
   const res = evaluateSessionStartHook(raw, options);
+  if (res.host === 'exit2') {
+    if (res.injectText) process.stdout.write(res.injectText + '\n');
+    return;
+  }
   process.stdout.write(JSON.stringify(res.response) + '\n');
 }
 
 export async function runPulseHookStdin(options = {}) {
   const raw = await readStdinUtf8();
   const res = evaluatePulseHook(raw, options);
+  if (res.host === 'exit2') {
+    if (res.injectText) process.stdout.write(res.injectText + '\n');
+    return;
+  }
   process.stdout.write(JSON.stringify(res.response) + '\n');
 }
 
 export async function runStopHookStdin(options = {}) {
   const raw = await readStdinUtf8();
   const res = evaluateStopHook(raw, options);
+  if (res.host === 'exit2') {
+    if (res.shouldBlock && res.reason) {
+      process.stderr.write(res.reason + '\n');
+      process.exitCode = 2;
+    }
+    return;
+  }
   process.stdout.write(JSON.stringify(res.response) + '\n');
 }

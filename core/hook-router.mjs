@@ -33,9 +33,23 @@ const PROTECTED_GUARDRAIL_EXACT = new Set([
   '.claude/settings.local.json',
   '.codex/hooks.json',
   '.codex/config.toml',
+  '.gemini/settings.json',
+  '.qwen/settings.json',
+  '.codebuddy/settings.json',
+  '.iflow/settings.json',
+  '.kimi-code/config.toml',
+  '.aider.conf.yml',
 ]);
 
-const PROTECTED_GUARDRAIL_PREFIXES = ['.githooks/', '.git/hooks/', '.claude/hooks/', '.github/workflows/'];
+const PROTECTED_GUARDRAIL_PREFIXES = [
+  '.githooks/',
+  '.git/hooks/',
+  '.claude/hooks/',
+  '.github/workflows/',
+  '.clinerules/hooks/',
+  '.pi/extensions/',
+  '.opencode/plugins/',
+];
 
 const ANTI_CHEAT_COMMANDS = [
   {
@@ -106,6 +120,14 @@ const EDIT_TOOL_NAMES = new Set([
   'Edit',
   'Write',
   'MultiEdit',
+  'write',
+  'edit',
+  'multiedit',
+  'patch',
+  'replace',
+  'write_to_file',
+  'replace_in_file',
+  'apply_diff',
 ]);
 
 const SHELL_TOOL_NAMES = new Set([
@@ -113,7 +135,14 @@ const SHELL_TOOL_NAMES = new Set([
   'mcp_agy-fast_fast_run_checks',
   'run_checks',
   'Bash',
+  'bash',
+  'shell',
+  'run_shell_command',
+  'execute_command',
+  'run_commands',
 ]);
+
+const SUPPORTED_HOOK_DIALECTS = new Set(['antigravity', 'claude', 'gemini', 'cline', 'exit2']);
 
 export function loadRepoGuardrailsConfig(cwd, options = {}) {
   const homeDir = options.homeDir || process.env.AEGIS_HOME || os.homedir();
@@ -195,7 +224,25 @@ function isFileMatchingLearnedDomain(relPath, domain) {
   return true;
 }
 
-function detectHostProtocol(payload, toolName) {
+export function detectHookDialect(payload, toolName = '', options = {}) {
+  if (typeof options.host === 'string' && SUPPORTED_HOOK_DIALECTS.has(options.host)) {
+    return options.host;
+  }
+  if (
+    (payload && (payload.preToolUse || payload.taskStart || payload.taskResume || Array.isArray(payload.workspaceRoots))) ||
+    ['write_to_file', 'replace_in_file', 'apply_diff', 'execute_command', 'run_commands'].includes(toolName)
+  ) {
+    return 'cline';
+  }
+  if (
+    (payload &&
+      (payload.hook_event_name === 'BeforeTool' ||
+        payload.hook_event_name === 'AfterAgent' ||
+        payload.hook_event_name === 'BeforeAgent')) ||
+    ['run_shell_command', 'replace'].includes(toolName)
+  ) {
+    return 'gemini';
+  }
   if (payload && payload.toolCall) return 'antigravity';
   if (
     toolName === 'Edit' ||
@@ -210,6 +257,37 @@ function detectHostProtocol(payload, toolName) {
     return 'claude';
   }
   return 'antigravity';
+}
+
+function extractDiffAddedText(rawDiff) {
+  const raw = String(rawDiff || '');
+  if (!raw) return '';
+  if (raw.includes('<<<<<<< SEARCH') && raw.includes('=======')) {
+    const blocks = [];
+    const re = /=======\r?\n([\s\S]*?)\r?\n>>>>>>>/g;
+    let m;
+    while ((m = re.exec(raw)) !== null) {
+      blocks.push(m[1]);
+    }
+    if (blocks.length > 0) return blocks.join('\n');
+  }
+  if (/^@@\s+/m.test(raw)) {
+    return raw
+      .split('\n')
+      .filter((l) => l.startsWith('+') && !l.startsWith('+++'))
+      .map((l) => l.slice(1))
+      .join('\n');
+  }
+  return raw;
+}
+
+function isHardSecurityAsk(reason) {
+  const s = String(reason || '');
+  return (
+    s.includes('护栏自保护') ||
+    s.includes('高危操作确认') ||
+    s.includes('异常 JSON 载荷')
+  );
 }
 
 function normalizeRelative(targetPath, cwd) {
@@ -281,6 +359,35 @@ function extractEditsAndCommands(toolName, args, defaultCwd) {
       }
     }
     if (filePath) edits.push({ filePath, newContent: chunks.join('\n'), cwd: defaultCwd });
+  } else if (EDIT_TOOL_NAMES.has(toolName)) {
+    const filePath =
+      safeArgs.Path ||
+      safeArgs.file_path ||
+      safeArgs.filePath ||
+      safeArgs.path ||
+      safeArgs.target_file;
+    const chunks = [];
+    if (typeof safeArgs.Content === 'string') chunks.push(safeArgs.Content);
+    if (typeof safeArgs.content === 'string') chunks.push(safeArgs.content);
+    if (typeof safeArgs.Replacement === 'string') chunks.push(safeArgs.Replacement);
+    if (typeof safeArgs.new_string === 'string') chunks.push(safeArgs.new_string);
+    if (typeof safeArgs.newText === 'string') chunks.push(safeArgs.newText);
+    if (typeof safeArgs.diff === 'string') chunks.push(extractDiffAddedText(safeArgs.diff));
+    if (typeof safeArgs.patch === 'string') chunks.push(extractDiffAddedText(safeArgs.patch));
+    if (Array.isArray(safeArgs.Edits)) {
+      for (const e of safeArgs.Edits) {
+        if (e && typeof e.Replacement === 'string') chunks.push(e.Replacement);
+      }
+    }
+    if (Array.isArray(safeArgs.edits)) {
+      for (const e of safeArgs.edits) {
+        if (!e) continue;
+        if (typeof e.new_string === 'string') chunks.push(e.new_string);
+        else if (typeof e.replacement === 'string') chunks.push(e.replacement);
+        else if (typeof e.newText === 'string') chunks.push(e.newText);
+      }
+    }
+    if (filePath) edits.push({ filePath, newContent: chunks.join('\n'), cwd: defaultCwd });
   }
 
   if (toolName === 'run_command') {
@@ -296,6 +403,17 @@ function extractEditsAndCommands(toolName, args, defaultCwd) {
     if (Array.isArray(inner.commands)) {
       for (const c of inner.commands) {
         if (c && typeof c.command === 'string') commands.push(c.command);
+      }
+    }
+  } else if (SHELL_TOOL_NAMES.has(toolName)) {
+    const singleCmd = safeArgs.CommandLine || safeArgs.command || safeArgs.cmd;
+    if (typeof singleCmd === 'string' && singleCmd.trim()) {
+      commands.push(singleCmd);
+    }
+    if (Array.isArray(safeArgs.commands)) {
+      for (const c of safeArgs.commands) {
+        if (typeof c === 'string' && c.trim()) commands.push(c);
+        else if (c && typeof c.command === 'string' && c.command.trim()) commands.push(c.command);
       }
     }
   }
@@ -323,6 +441,27 @@ export function formatPreToolResponse(verdict, host) {
         permissionDecisionReason: verdict.reason,
       },
     };
+  }
+  if (host === 'gemini') {
+    if (verdict.decision === 'allow') return { decision: 'allow' };
+    if (verdict.decision === 'deny' || isHardSecurityAsk(verdict.reason)) {
+      return { decision: 'deny', reason: verdict.reason };
+    }
+    return { decision: 'allow', systemMessage: verdict.reason };
+  }
+  if (host === 'cline') {
+    if (verdict.decision === 'allow') return { cancel: false };
+    if (verdict.decision === 'deny' || isHardSecurityAsk(verdict.reason)) {
+      return { cancel: true, errorMessage: verdict.reason };
+    }
+    return { cancel: false, contextModification: verdict.reason };
+  }
+  if (host === 'exit2') {
+    if (verdict.decision === 'allow') return { exitCode: 0 };
+    if (verdict.decision === 'deny' || isHardSecurityAsk(verdict.reason)) {
+      return { exitCode: 2, reason: verdict.reason };
+    }
+    return { exitCode: 0, reason: verdict.reason };
   }
   if (verdict.decision === 'allow') return { decision: 'allow' };
   return { decision: verdict.decision, reason: verdict.reason };
@@ -468,30 +607,32 @@ function checkGitCommandBypass(cmd, activeTaskScope) {
 }
 
 export function evaluatePreToolHook(rawOrObj, options = {}) {
+  const defaultHost = detectHookDialect(null, '', options);
   try {
     let payload = rawOrObj;
     if (typeof rawOrObj === 'string') {
       if (!rawOrObj.trim()) {
-        return { decision: 'allow', host: 'antigravity' };
+        return { decision: 'allow', host: defaultHost };
       }
       try {
         payload = JSON.parse(rawOrObj);
       } catch {
         return {
           decision: 'force_ask',
-          host: 'antigravity',
+          host: defaultHost,
           reason: '[aegis 钩子安全兜底] PreToolUse 收到无法解析的异常 JSON 载荷，为防 Fail-Open 绕过请人工确认。',
         };
       }
     }
     if (!payload || typeof payload !== 'object') {
-      return { decision: 'allow', host: 'antigravity' };
+      return { decision: 'allow', host: defaultHost };
     }
 
-    const toolCall = payload.toolCall || payload;
-    const toolName = toolCall.name || toolCall.tool_name || '';
-    const args = toolCall.args || toolCall.tool_input || {};
-    const host = detectHostProtocol(payload, toolName);
+    const clinePre = payload.preToolUse && typeof payload.preToolUse === 'object' ? payload.preToolUse : null;
+    const toolCall = payload.toolCall || payload.tool_call || clinePre || payload;
+    const toolName = String(toolCall.name || toolCall.tool_name || toolCall.toolName || toolCall.tool || '');
+    const args = toolCall.args || toolCall.tool_input || toolCall.parameters || toolCall.input || toolCall.params || {};
+    const host = detectHookDialect(payload, toolName, options);
     const payloadWorkspace =
       Array.isArray(payload.workspacePaths) &&
       typeof payload.workspacePaths[0] === 'string' &&
@@ -501,7 +642,11 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
             typeof payload.workspace_paths[0] === 'string' &&
             payload.workspace_paths[0].trim()
           ? payload.workspace_paths[0]
-          : undefined;
+          : Array.isArray(payload.workspaceRoots) &&
+              typeof payload.workspaceRoots[0] === 'string' &&
+              payload.workspaceRoots[0].trim()
+            ? payload.workspaceRoots[0]
+            : undefined;
     const cwd = options.cwd || payload.cwd || payloadWorkspace || process.cwd();
 
     const isReadOnlyMode = Boolean(
@@ -789,6 +934,17 @@ function readStdin() {
 export async function runPreToolHookStdin(options = {}) {
   const raw = await readStdin();
   const verdict = evaluatePreToolHook(raw, options);
-  const out = formatPreToolResponse(verdict, verdict.host);
+  const effectiveHost = options.host === 'exit2' ? 'exit2' : verdict.host;
+  if (effectiveHost === 'exit2') {
+    const exitVerdict = formatPreToolResponse(verdict, 'exit2');
+    if (exitVerdict.reason) {
+      process.stderr.write(exitVerdict.reason + '\n');
+    }
+    if (exitVerdict.exitCode === 2) {
+      process.exitCode = 2;
+    }
+    return;
+  }
+  const out = formatPreToolResponse(verdict, effectiveHost);
   process.stdout.write(JSON.stringify(out) + '\n');
 }
