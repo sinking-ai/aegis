@@ -31,16 +31,17 @@
 
 1. **正则安全防爆检查**：禁止保存空正则或匹配常规安全基线代码（如 `.*`、`.+`）的通配正则，防止全仓误杀。
 2. **规则文件防自锁隔离**：`.guardrails.json` 与 `.aegis/` 目录自动豁免 `learnedForbidPatterns` 扫描，确保修改规则台账本身不会把自己锁死。
-3. **分域精确命中**：沉淀规则按 `backend`、`frontend`、`general` 自动隔离扩展名与目录范围，后端正则不误伤前端，前端正则不误伤后端。
+3. **分域与五维精准匹配**：沉淀规则按 `backend`、`frontend`、`general` 自动隔离扩展名与目录范围（后端正则不误伤前端，前端正则不误伤后端）；支持通过 `--paths` / `--tags` 绑定目录与业务标签，开窗记忆胶囊与 `aegis learn match` 会按项目形态、任务锁路径与中英文提问词零依赖动态召回最相关的经验。
 
 ---
 
 ## 四、常用命令速查
 
 ```bash
-aegis learn add --title "..." --reason "..." --forbid "<regex>" [--domain backend|frontend|general] [--project | --global]
-aegis learn add --title "..." --lesson "..." [--project | --global]
+aegis learn add --title "..." --reason "..." --forbid "<regex>" [--paths "<p1,p2>"] [--tags "<t1,t2>"] [--domain backend|frontend|general] [--project | --global]
+aegis learn add --title "..." --lesson "..." [--paths "<p1,p2>"] [--tags "<t1,t2>"] [--project | --global]
 aegis learn add --title "..." --pair "src/api.ts:scripts/contract.json"
+aegis learn match [--query "<text>"] [--files "<f1,f2>"] [--limit <n>]
 aegis learn list [--project | --global | --all] [--json]
 aegis learn promote <L-xxxxxxxx>         # 将某项目验证有效的规则一键升格为本机全局免疫
 aegis learn remove <L-xxxxxxxx> [--global | --project]

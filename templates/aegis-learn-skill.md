@@ -23,11 +23,16 @@ description: 当用户在对话中纠正了 AI 编码错误、code-auditor 拦�
 ## 标准执行命令
 
 ```bash
-# 1. 将代码反模式沉淀为本项目 0-Token 物理硬拦截
+# 1. 将代码反模式沉淀为本项目 0-Token 物理硬拦截（支持 --paths 限定生效目录与 --tags 记忆检索标签）
 aegis learn add --project --domain backend \
   --title "禁用无时区 time.Now()" \
   --reason "统一使用 clock.NowUTC()" \
-  --forbid "time\\.Now\\(\\)"
+  --forbid "time\\.Now\\(\\)" \
+  --paths "internal/order,internal/pay" \
+  --tags "时区,UTC,订单"
+
+# 2. 按需检索与当前任务最匹配的历史记忆
+aegis learn match --query "订单退款 时区" --files "internal/order/service.go"
 
 # 2. 沉淀文件联动同步约束
 aegis learn add --project --domain collaboration \

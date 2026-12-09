@@ -7,7 +7,7 @@
 **Zero-Dependency, Kernel-Offline AI Coding Guardrails & Anti-Amnesia Harness for Antigravity, Claude Code, Codex, Pi Agent, DeepSeek Harness, Qwen, CodeBuddy, Kimi, Trae & 15+ Agents**
 
 <p align="center">
-  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.4.0" /></a>&nbsp;
+  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.5.0" /></a>&nbsp;
   <a href="#1-quick-start"><img src="./assets/badges/node.svg" width="84" height="20" alt="node >= 20" /></a>&nbsp;
   <a href="./package.json"><img src="./assets/badges/deps.svg" width="112" height="20" alt="runtime deps 0" /></a>&nbsp;
   <a href="#9-security-boundaries-anatomy--zero-network-audit"><img src="./assets/badges/offline.svg" width="136" height="20" alt="sandbox 100% offline" /></a>&nbsp;
@@ -220,12 +220,12 @@ Evaluates tool payloads from Antigravity (`edit_file`, `write_file`, `mcp_agy-fa
 
 ### 3.6 Dual-Layer 0-Token Self-Evolution & Bundled Skills ([core/learn.mjs](./core/learn.mjs) + `skills/`)
 
-Bundled skills (`task-breakdown`, `code-review`, `aegis-learn`) plus `aegis learn` compile team conventions into `.aegis/` (repo-shared) or `~/.aegis/custom/` (personal cross-project, preserved across reinstall/uninstall) as zero-Token `PreToolUse` and diff blocks.
+Bundled skills (`task-breakdown`, `code-review`, `aegis-learn`) plus `aegis learn` compile team conventions into `.aegis/` (repo-shared) or `~/.aegis/custom/` (personal cross-project, preserved across reinstall/uninstall) with `--paths`/`--tags` scoping and zero-dependency 5D context matching (`aegis learn match`).
 
 ### 3.7 Lifecycle Anti-Amnesia Hooks & Cross-Window Handoff ([session-memory.mjs](./core/session-memory.mjs))
 
 Stops context drift across **fresh windows**, **pre-existing legacy conversations**, **post-`/compact` amnesia**, and **unverified early stops**:
-- **`SessionStart` Startup Capsule (`<= 1.5 KB`)**: Injects filled-in canonical components & `L1` commands from `AGENTS.md` (skipping `<todo>` placeholders), `.guardrails.json` boundaries, active `aegis task` locks, `.aegis-handoff` state, and top learned lessons right at Turn 0.
+- **`SessionStart` Startup Capsule (`<= 1.5 KB`)**: Injects filled-in canonical components & `L1` commands from `AGENTS.md` (skipping `<todo>` placeholders), `.guardrails.json` boundaries, active `aegis task` locks, `.aegis-handoff` state, and top context-matched lessons (filtered by `projectScope` and ranked via `--paths`, `--tags`, active locks/dirty files, and user prompt keywords) right at Turn 0.
 - **Stateful `PreInvocation` / `UserPromptSubmit` Pulse**: Tracks per-conversation invocation/step state in `.git/.aegis-sessions/`. Leaves normal short turns untouched (**0 token overhead**, preserving prompt cache) while automatically firing when: (1) an uninitialized historical chat wakes up, (2) context compaction shrinks `initialNumSteps`, (3) `task lock` or `handoff` changes, or (4) every `12` invocations / `40` steps.
 - **Loop-Proof `Stop` Completion Gate**: Scans tracked and **untracked new files** on turn end; blocks delivery (`decision: "continue"` / `"block"`) if violations or missing `requireVerifiedTest` proof remain, while immediately allowing pure Q&A sessions, `continuationActive: true` / `stop_hook_active: true`, and `USER_CANCELED`.
 - **`aegis handoff` Capsule**: Saves redacted branch/dirty/lock/next-step state inside `.git/.aegis-handoff.*` (zero `git status` clutter, optional `--shared` `.aegis/HANDOFF.md`) for seamless window switches and `/compact` transitions.
@@ -282,7 +282,9 @@ aegis hook pre-tool-use
 ### Playbook 4: Compile Mistakes into Permanent 0-Token Blocks
 ```bash
 aegis learn add --project --domain backend \
-  --title "Ban naive time.Now()" --reason "Use clock.NowUTC()" --forbid "time\\.Now\\(\\)"
+  --title "Ban naive time.Now()" --reason "Use clock.NowUTC()" --forbid "time\\.Now\\(\\)" \
+  --paths "internal/order,internal/pay" --tags "timezone,utc,order"
+aegis learn match --query "order refund timezone" --files "internal/order/service.go"
 aegis learn promote L-xxxxxxxx             # Promote to ~/.aegis/custom/ across all repos
 ```
 
@@ -301,7 +303,7 @@ aegis learn promote L-xxxxxxxx             # Promote to ~/.aegis/custom/ across 
 | `aegis check` | `--staged` / `--all`, `--strict-stamp`, `--require-test`, `--no-external` | Full static, arch, cycle, redacted secret & offline scanner gate (`--all` scans untracked files) |
 | `aegis check-commit` | `--file <path>` / `--message <text>` | Validate `<type>(<scope>): <subject>`, anti-slop & `refactor+fix` split |
 | `aegis review` | `--packet`, `--stamp [--require-test]`, `--verify-stamp` | Build anti-injection packet & issue/verify SHA-256 review stamp |
-| `aegis learn` | `add [--forbid --pair --freeze]`, `list`, `promote <id>`, `remove <id>` | Project & global self-evolution registry |
+| `aegis learn` | `add [--forbid --pair --freeze --paths --tags]`, `match`, `list`, `promote <id>`, `remove <id>` | Project & global self-evolution with 5D context matching |
 | `aegis hook` | `pre-tool-use`, `session-start`, `pre-invocation`, `user-prompt-submit`, `stop` (`--host antigravity\|claude\|gemini\|cline\|exit2`) | Multi-dialect stdin/stdout & exit-code-2 tool/lifecycle adapter |
 | `aegis doctor` | `--json`, `--home <dir>` | Audit mounts, lifecycle hooks, 12-rule redacted secrets & kernel sandbox |
 
@@ -387,14 +389,15 @@ aegis/
 ├── templates/ & assets/               # Domain standards, adapters, local SVG badges, showcases & diagrams
 ├── plugin.json & hooks.json           # Native Antigravity plugin manifest & hook descriptor
 ├── rules/ & agents/ & skills/         # Global rules, physically read-only code-auditor & 3 skills
-└── test/                              # 21 end-to-end, multi-agent, anti-amnesia & bypass test suites
+└── test/                              # 24 end-to-end, multi-agent, anti-amnesia & bypass test suites
     ├── aegis.test.mjs                 # Core hook, arch, secret, baseline & bypass test suites (15)
     ├── multi-agent.test.mjs           # 5-dialect hooks, Pi/DSH/OpenCode bridges & IDE adapters (3)
-    └── session-memory.test.mjs        # SessionStart, drift pulse, Stop gate & handoff tests (3)
+    ├── session-memory.test.mjs        # SessionStart, drift pulse, Stop gate & handoff tests (3)
+    └── deep-edge-cases.test.mjs       # Baseline ceiling, subdir alignment & 5D memory matching (3)
 ```
 
 ```bash
-npm test                                       # 21/21 unit, multi-agent, lifecycle & bypass suites
+npm test                                       # 24/24 unit, multi-agent, lifecycle & edge-case suites
 node ./bin/aegis.mjs check --all --no-external # Dogfood static gate check
 node ./bin/aegis.mjs doctor                    # Host audit
 npm pack --dry-run                             # Verify zero-dep tarball contents

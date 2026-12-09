@@ -4,6 +4,22 @@ All notable changes to **Aegis (`aegis-guard`)** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-09 — Context-Aware 5D Memory Matching & Deep Guardrail Hardening
+
+### Added
+- **5D Context-Aware Local Memory Matching Engine** (`core/learn.mjs`, `core/session-memory.mjs`, `bin/aegis.mjs`):
+  - `aegis learn add` now supports `--paths <p1,p2>` (directory/extension affinity & scoped `--forbid` enforcement) and `--tags <t1,t2>`.
+  - `matchLearnedRules` & `aegis learn match [--query <text>] [--files <f1,f2>]` combine zero-dependency `projectScope` domain filtering, project-over-global precedence, active `task lock`/dirty path affinity, bilingual EN+CJK keyword scoring, and capsule hygiene (physical regex rules yield narrative slots to text lessons unless directly relevant).
+  - `SessionStart` and `PreInvocation`/`UserPromptSubmit` capsules pass `lastUserInput`/`prompt`, active task locks, and dirty files directly into `matchLearnedRules`.
+
+### Fixed
+- **Monolith Baseline Ceiling Ratchet** (`core/baseline.mjs`, `core/verify-guardrails.mjs`): stored legacy `maxLines` ceilings on `.aegis/baseline.json` entries and prevented baseline suppression of incremental `> +30` monolith bloat in `runGuardrailsCheck` and `checkBaselineStatus`.
+- **Brownfield `PreToolUse` Deadlock** (`core/hook-router.mjs`): `PreToolUse` architecture checks now honor `.aegis/baseline.json` fingerprints so whole-file writes to grandfathered legacy files only block *new* architecture violations.
+- **Monorepo Subdirectory Alignment** (`core/git-utils.mjs`, `core/config.mjs`, `core/verify-guardrails.mjs`, `core/hook-router.mjs`, `core/session-memory.mjs`): added fast `resolveRepoRoot(cwd)` so running from subdirectories (`web/`, `server/`) resolves root `.guardrails.json`, `.aegis/`, and relative git paths without `web/web/` path-join misses.
+- **Pre-Write `forbidCodePatterns` Enforcement** (`core/hook-router.mjs`): `PreToolUse` now blocks `forbidCodePatterns` (such as hardcoded admin-user checks) immediately before disk write.
+- **Post-Install Live Global Lesson Sync & Multi-Host Audit** (`core/learn.mjs`, `core/doctor.mjs`): `aegis learn add/remove --global` automatically syncs `@~/.aegis/custom/GLOBAL_LESSONS.md` references across already-mounted hosts, and `runDoctor` audits `.gemini`, `.qwen`, `.codebuddy`, `.iflow`, `.kimi-code`, `.config/opencode`, and `.claude/settings.local.json` (catching JSON `npx -y ...@latest` and redacting secrets).
+- **Adversarial Edge-Case Suite**: added `test/deep-edge-cases.test.mjs` (`24/24` total suites).
+
 ## [1.4.0] - 2026-12-09 — Universal Domestic & International Multi-Agent Ecosystem
 
 ### Added

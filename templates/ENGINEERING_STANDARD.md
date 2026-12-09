@@ -750,7 +750,7 @@ flowchart TD
 | **`aegis task lock / verify / unlock`** | 拆单开工、实测验收、提交后 | 按本次拆单 `allowed_paths` 激活 `.git/.aegis-task-scope.json` 写前物理锁（防止子代理/主代理越界改隔壁模块），并将实测通过的测试退出码与命令绑定到当前 Diff 哈希（`.git/.aegis-verify.json`）。 |
 | **`aegis handoff save / show / clear`** | 切换新窗口或 `/compact` 前 | 将当前分支、脏文件快照、任务锁、验证凭据与待办计划脱敏存入 `.git/.aegis-handoff.*`；由 `SessionStart` + `PreInvocation` 生命周期钩子在新窗/历史长对话自动续接，`Stop` 钩子核验未遗漏校验。 |
 | **`aegis baseline --save / --shrink`** | 老项目接入与清债重构后 | 将存量超长巨石与历史架构违规固化进 `.aegis/baseline.json`（老债豁免但严禁任何新增违规；清债后只能用 `--shrink` 缩减，拒绝膨胀）。 |
-| **`aegis learn [add\|list\|promote\|remove]`** | 纠偏后或审查复盘时（人或 `aegis-learn` 技能触发） | 把新踩的坑与反模式沉淀到项目级（`.aegis/` + `.guardrails.json`）或全局级（`~/.aegis/custom/`），并优先编译为 `PreToolUse` + `aegis check` 的 **`0-Token` 物理拦截**（支持从单项目一键 `promote` 到全局）。 |
+| **`aegis learn [add\|match\|list\|promote\|remove]`** | 纠偏后、开窗召回或审查复盘时 | 把新踩的坑沉淀到项目级（`.aegis/`）或全局级（`~/.aegis/custom/`），支持 `--forbid`/`--paths`/`--tags` 五维上下文精准匹配，并自动同步引用到全生态已挂载宿主。 |
 | **`aegis review [--stamp]`** | 编码完成准备交付前 | 自动打包“项目适配卡 + `git diff` + 上下游调用链线索”交给独立只读 `code-auditor`；输出 `APPROVED (0 Blocker)` 时按当前暂存区 Diff 哈希在 `.git/.aegis-stamp` 盖章——开启严格模式后，**没过独立审查或审后又偷改过代码，物理禁止 `git commit`**。 |
 | **`aegis hook [pre-tool-use\|session-start\|pre-invocation\|stop]`** | 各宿主生命周期 Hook 自动触发 | 通过 `--protocol auto\|antigravity\|claude\|gemini\|cline\|exit2` 归一化执行写前拦截、启动胶囊注入、低频重锚与完工防漏检。 |
 | **`aegis doctor`** | 日常排障与环境巡检 | 一键检查全生态 Agent 挂载配置是否漂移、本机配置有无明文密钥或高危 `npx -y @latest` 远程 MCP，并在断网沙盒内实测所有开源检查 CLI 确认 `0` 外联。 |

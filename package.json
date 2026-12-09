@@ -1,6 +1,6 @@
 {
   "name": "aegis-guard",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Zero-dependency, kernel-offline AI coding guardrails, anti-amnesia lifecycle hooks, Clean Architecture & PreToolUse firewall, and read-only code review kit for Antigravity, Claude Code, Codex, Pi Agent, DeepSeek Harness, OpenCode, Gemini CLI, Qwen, CodeBuddy, Kimi, Cline, Trae & 15+ agents.",
   "type": "module",
   "main": "./index.mjs",
@@ -33,7 +33,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test ./test/aegis.test.mjs ./test/session-memory.test.mjs ./test/multi-agent.test.mjs",
+    "test": "node --test ./test/aegis.test.mjs ./test/session-memory.test.mjs ./test/multi-agent.test.mjs ./test/deep-edge-cases.test.mjs",
     "doctor": "node ./bin/aegis.mjs doctor",
     "prepublishOnly": "npm test"
   },

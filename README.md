@@ -7,7 +7,7 @@
 **面向 Google Antigravity、Claude Code、Codex CLI、Pi Agent、DeepSeek Harness 及阿里 Qwen / 腾讯 CodeBuddy / Kimi / Trae / Qoder 等国内外 15+ AI 编程工具的零依赖离线工程护栏**
 
 <p align="center">
-  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.4.0" /></a>&nbsp;
+  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.5.0" /></a>&nbsp;
   <a href="#一快速开始"><img src="./assets/badges/node.svg" width="84" height="20" alt="node >= 20" /></a>&nbsp;
   <a href="./package.json"><img src="./assets/badges/deps.svg" width="112" height="20" alt="runtime deps 0" /></a>&nbsp;
   <a href="#九安全边界与零外联自证"><img src="./assets/badges/offline.svg" width="136" height="20" alt="sandbox 100% offline" /></a>&nbsp;
@@ -252,7 +252,7 @@ $ aegis task unlock
 
 专治 AI 在 **「新开窗口断片」**、**「历史老对话漏激活」**、**「长对话 `/compact` 压缩后丢规则」** 与 **「改完未验直接交差」** 四大失忆症：
 
-- **`SessionStart` 新窗口第 0 秒唤醒**：自动扫描当前仓库 `AGENTS.md`（自动过滤 `<填写...>` 未填占位符，提取真实唯一标准件与 `L1` 命令）、`.guardrails.json` 边界、激活中的 `aegis task` 锁单、`.aegis-handoff` 跨窗口断点以及 `.aegis/LESSONS.md` 高频踩坑（严格截断在 `<= 1.5 KB` UTF-8 预算内），作为高优先级系统上下文主动喂给模型。
+- **`SessionStart` 新窗口第 0 秒唤醒**：自动扫描当前仓库 `AGENTS.md`（自动过滤 `<填写...>` 未填占位符，提取真实唯一标准件与 `L1` 命令）、`.guardrails.json` 边界、激活中的 `aegis task` 锁单、`.aegis-handoff` 跨窗口断点，以及经 **五维上下文精准匹配**（按 `projectScope` 防前后端串味 + `--paths`/`--tags` 亲和度 + 提问词与任务锁目录实时相关性打分）筛出的高密度个人/项目踩坑（严格截断在 `<= 1.5 KB` UTF-8 预算内），作为高优先级系统上下文主动喂给模型。
 - **`PreInvocation` / `UserPromptSubmit` 低频脉冲重锚**：按 `conversationId` / `session_id` 在 `.git/.aegis-sessions/` 追踪步数——Turn 1 `SessionStart` 后绝不重复注入、常规短轮次保持 **0 注入**（保护 Prefix Cache 不碎）；仅在 **历史老对话首次发言**、**发生上下文压缩（`initialNumSteps` 回落或 `/compact`）**、**外部变更了任务锁/交接单** 或 **连续满 `>= 12` 轮（`>= 40` 步）** 时，脉冲重锚一段约 `850 B` 的迷你防忘提示。
 - **`Stop` 完工防漏检门禁**：模型准备停手交付时毫秒级校验工作区（含 **尚未 `git add` 的未跟踪新建文件**）：若本轮确实改过代码且存在红线违规或缺失 `requireVerifiedTest` 实测凭据，物理返回 `decision: "continue"`（Claude Code 返回 `"block"`）逼回循环补测修复；纯问答未改代码、`continuationActive: true` / `stop_hook_active: true` 或 `USER_CANCELED` 立即放行，绝不误伤、绝不死循环。
 - **`aegis handoff` 跨窗口进度胶囊**：运行 `aegis handoff save --summary "..." --done "..." --next "..."` 将分支、脏文件快照、任务锁、测试凭据与脱敏后（`****[REDACTED]`）的交接计划写入 `.git/.aegis-handoff.*`（零工作区 `git status` 污染；可选 `--shared` 同步写入 `.aegis/HANDOFF.md`），新窗口或压缩恢复后无缝衔接。
@@ -337,13 +337,16 @@ aegis hook pre-tool-use
 
 ### 场景 4：踩坑复盘一键转为 `0-Token` 永久物理规则
 ```bash
-# 1. 沉淀为当前仓库共享规则 (.aegis/learned-rules.json + .aegis/LESSONS.md + .guardrails.json)
+# 1. 沉淀为当前仓库共享规则（支持 --paths 限定作用域，--tags 增强记忆精准召回）
 aegis learn add --project --domain backend \
   --title "禁止业务层裸调 time.Now()" \
   --reason "统一使用 clock.NowUTC()" \
-  --forbid "time\\.Now\\(\\)"
+  --forbid "time\\.Now\\(\\)" \
+  --paths "internal/order,internal/pay" \
+  --tags "时区,UTC,订单"
 
-# 2. 把通用经验一键升格到个人全局 (~/.aegis/custom/)，跨所有仓库永久生效且重装不丢
+# 2. 按当前问题与目标文件零依赖检索匹配记忆，或一键升格到个人全局 (~/.aegis/custom/)
+aegis learn match --query "订单退款 时区" --files "internal/order/service.go"
 aegis learn promote L-xxxxxxxx
 aegis learn list
 ```
@@ -365,7 +368,7 @@ aegis learn list
 | `aegis check` | `--staged` / `--all` `--strict-warnings` `--strict-stamp` `--require-test` `--no-external` | 核心全端/架构/密钥/任务锁检查（`--all` 覆盖未跟踪新文件） |
 | `aegis check-commit` | `--file <path>` / `--message <text>` | `<type>(<scope>): <subject>` 格式 + 反水词 + `refactor+fix` 混提校验 |
 | `aegis review` | `--packet` · `--stamp [--require-test]` · `--verify-stamp` `--reviewer` | 打包只读审查上下文、签发/验证 Diff SHA-256 防篡改印章 |
-| `aegis learn` | `add [--forbid --pair --freeze --domain --project\|--global]` · `list` · `promote <id>` · `remove <id>` | 双层自进化经验库（自动防宽泛正则爆炸与防 `.aegis/` 自锁） |
+| `aegis learn` | `add [--forbid --pair --freeze --paths --tags --domain --project\|--global]` · `match` · `list` · `promote <id>` · `remove <id>` | 双层自进化经验库（五维精准匹配召回 + 自动防宽泛正则爆炸与防 `.aegis/` 自锁） |
 | `aegis hook` | `pre-tool-use` · `session-start` · `pre-invocation` · `user-prompt-submit` · `stop` (`--host antigravity\|claude\|gemini\|cline\|exit2`) | 多协议生命周期与工具拦截标准输入输出/退出码 2 适配器 |
 | `aegis doctor` | `--json` `--home <dir>` | 只读诊断三端挂载、生命周期防失忆钩子、12 类密钥脱敏风险与沙盒 |
 
@@ -554,15 +557,16 @@ aegis/
 ├── assets/                            # 【离线视觉资产】本地 SVG Logo、徽章、对比图与系统架构全景图
 ├── plugin.json & hooks.json           # 【原生插件壳】Antigravity 开箱挂载描述
 ├── rules/ & agents/ & skills/         # 【原生插件资产】全局规则、code-auditor 审查官及三大技能
-└── test/                              # 【全链路自测】21 组集成、多宿主、防失忆与对抗绕过测试套件
+└── test/                              # 【全链路自测】24 组集成、多宿主、防失忆、深层边界与对抗绕过测试套件
     ├── aegis.test.mjs                 #   ├── 15 组核心拦截、架构、脱敏密钥、基线与抗绕过测试套件
     ├── session-memory.test.mjs        #   ├── 3 组防失忆生命周期钩子与跨窗口交接测试套件
-    └── multi-agent.test.mjs           #   └── 3 组国内外 15+ Agent 协议与进程内扩展测试套件
+    ├── multi-agent.test.mjs           #   ├── 3 组国内外 15+ Agent 协议与进程内扩展测试套件
+    └── deep-edge-cases.test.mjs       #   └── 3 组基线天花板、Monorepo 子目录对齐与五维精准记忆匹配套件
 ```
 
 **2 分钟本地自测与离线审计：**
 ```bash
-npm test                                               # 跑通 21 组单元、多宿主与防失忆生命周期测试
+npm test                                               # 跑通 24 组单元、多宿主与防失忆生命周期测试
 node ./bin/aegis.mjs check --all --no-external         # Dogfood 自我门禁巡检
 node ./bin/aegis.mjs doctor                            # 只读宿主机状态与脱敏扫描
 npm pack --dry-run                                     # 核验零运行时依赖打包产物
