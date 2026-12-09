@@ -24,7 +24,7 @@
 
 ### 1.1 任务级路径冻结契约（Path Freeze Contract）
 
-任何编码任务动手前，必须先划定本次允许改动的白名单路径（`allowed_paths`）与默认冻结的禁区路径（`forbidden_paths`）：
+任何编码任务动手前，必须先划定本次允许改动的白名单路径（`allowed_paths`）与默认冻结的禁区路径（`forbidden_paths`）；中大型或并行派单还应执行 `aegis task lock --name "<子任务>" --allow "<allowed_paths>"` 将本次 `allowed_paths` 写入动态写前物理锁（并在完成后 `aegis task unlock`）：
 
 | 任务类型 | 默认允许修改（`allowed_paths`） | 默认冻结禁止触碰（`forbidden_paths`） |
 | :--- | :--- | :--- |
@@ -97,9 +97,13 @@ AI 容易重复造轮子，根源在于项目未显式声明“唯一标准件�
    - 基于 DB / Redis 的共享并发槽位与定时任务防重锁必须携带 `env_namespace`（`local / dev / stage / prod`），严禁本地开发机连共享库抢走服务端并发槽位或重复触发定时任务；
    - 对接下游脆弱服务的匀速限流器热更新后须保持 `Burst = 1` 或平滑过渡，防止突发毛刺压垮下游。
 
-### 2.3 分层架构与多进程角色边界
+### 2.3 整洁架构向内依赖、分层职责与多进程角色边界
 
-1. 严格保持 `接入层 (HTTP/WS/RPC Handler) ➔ 业务层 (Service) ➔ 数据仓储层 (Repository) ➔ 模型/基础设施层 (Models/Providers)` 单向依赖；接入层只做参数绑定、鉴权与响应映射，严禁在 Handler 直接编排长事务或手写跨表 SQL。
+1. **业务在里面、技术在外面，依赖箭头只往里指**：
+   - **内外划分**：换数据库、换缓存或换 Web 框架时要改的技术细节代码（`infra/`、`adapter/`、`handler/`、`controller/`、配置）放外层；不随技术底座变更的业务核心放内层；
+   - **内层按业务模块分目录，每模块三层**：`domain/`（纯业务规则判断与聚合实体，**严禁碰数据库、框架与直接读环境变量**）、`ports/`（定义需要外面办的事：接口方法名、参数与返回值）、`usecase/`（编排单个业务动作：按接口取数据 ➔ 请领域做判断 ➔ 按接口存回；租户与写权限校验在此层做到 `Fail-Closed`）；
+   - **依赖倒置与程序入口一处决定**：`domain / ports / usecase` 物理禁止反向 `import` ORM、HTTP/RPC 框架、云 SDK、环境变量或跨模块私有模型（`aegis` 在写前与提交门禁实时硬拦截）；使用哪个外层实现只在程序入口（Composition Root：`cmd/` / `di/` / `main`）一处组装注入。`Handler / Controller` 仅负责参数绑定与路由分发。
+   - **从里往外写 & 纯查询豁免（务实 CQRS）**：复杂业务严格按 `Domain+单测 ➔ Ports ➔ UseCase ➔ 外层实现 ➔ 入口装配` 顺序编写；**没有业务规则的纯查询（`query/`、`readmodel/`）不硬塞三层透传样板代码**。
 2. 多进程角色拆分架构（如 `web / worker / scheduler / media`）中，新增任务必须核对目标角色实际初始化的连接池与模型池，严禁依赖单进程全混跑模式掩盖独立部署时的空池/空指针故障。
 
 ### 2.4 后端安全与数据合规底线
@@ -178,7 +182,7 @@ AI 容易重复造轮子，根源在于项目未显式声明“唯一标准件�
 拿到研发任务时，**中大型或跨端任务必须先拆分再写代码**，严格按以下 4 条执行：
 1. **先消歧义再 `S/M/L` 分级**：需求口径多义、涉及删改存量数据、权限边界不清或需引入新依赖时先向用户提问；`S 级`（1~2 文件无表/契约变化）锁边界直改，不做机械大拆；`M 级`（单端 3~8 文件）拆 `3~5` 步逐一验真；`L 级`（跨端 / DB 迁移 / 并发锁 / 触碰 `>1,500` 行巨石）强制拆成多笔独立原子 Commit，并行 Subagent / Swarm 的 `allowed_paths` 必须正交不重叠。
 2. **只读勘探三必查（禁止没看家底先排计划）**：① 查根 `AGENTS.md` 与子目录 `AGENTS.md` 中的唯一标准件路径；② 查目标函数/表/接口的上下游调用链；③ 查待改文件行数水位（`>1,500` 行需先拆“抽离子模块纯 `refactor` 提交”）。
-3. **自底向上拆单拓扑与四要素派单卡**：按「前置纯 `refactor`（0 行为变化）➔ 幂等迁移与跨端契约 ➔ 后端实现与 `L2/L3` ➔ 前端实现与 `L2/L3`」顺序拆分；每份执行卡/子代理 Brief 必须写明 **`① 目标+指定标准件`**、**`② allowed_paths / forbidden_paths`**、**`③ 专项红线`**、**`④ DoD 与必跑验证命令`**。
+3. **自底向上拆单拓扑与动态锁单**：按「前置纯 `refactor`（0 行为变化）➔ 幂等迁移与跨端契约 ➔ 后端实现（复杂业务按 `Domain+单测 ➔ Ports ➔ UseCase ➔ 外层 ➔ 入口` 从里往外写，纯查询 `query/` 不硬塞三层）➔ 前端实现」拆分；动笔前使用 `aegis task lock --allow ...` 物理锁定本次 `allowed_paths`，每步完成跑 `aegis task verify -- "<cmd>"` 绑定实测凭据，提交后 `aegis task unlock`。
 4. **一步一验与三大止损重规划熔断**：每完成一步立即运行校验；一旦遇 **① 实际表结构/接口与假设推翻**、**② 同一报错连修 2 次仍未通过**、**③ 必须跨出 `allowed_paths` 或改动全局壳/新依赖**，立即停手重规划或向用户请示，严禁硬打补丁。
 
 ### 6.1 新功能开发 SOP（`feat` 四步法）
@@ -707,9 +711,11 @@ flowchart TD
 ├── bin/
 │   └── aegis.mjs                # 全局统一 CLI 入口（软链至 ~/.local/bin/aegis）
 ├── core/
-│   ├── hook-router.mjs          # 多协议自适应 PreToolUse 拦截器（兼容 Antigravity / Claude / Codex + 行内提交规范拦截）
+│   ├── hook-router.mjs          # 多协议自适应 PreToolUse 拦截器（写前硬拦 + 动态任务范围锁 + 整洁架构 + 提交报文）
+│   ├── arch-guard.mjs           # 零依赖整洁架构向内依赖与跨模块隔离守卫（domain/ports/usecase 禁引 ORM/框架/配置）
+│   ├── task-scope.mjs           # 任务级 allowed_paths 动态写前物理锁 & Diff 绑定实测通过凭据 (.git/.aegis-verify.json)
 │   ├── commit-check.mjs         # Conventional Commits 格式、反敷衍水词与重构/修复混提物理校验引擎
-│   ├── verify-guardrails.mjs    # 零依赖分端红线引擎（通用冲突/断点/密钥 + 后端SQL/锁 + 前端裸any/裸fetch/body监听）
+│   ├── verify-guardrails.mjs    # 零依赖分端红线引擎（任务边界 + 整洁架构 + 通用 + 后端SQL/锁 + 前端 + 实测凭据）
 │   ├── offline-runner.mjs       # macOS sandbox-exec / Linux unshare 内核级物理断网沙盒执行器
 │   ├── review-pack.mjs          # 提取适配卡 + git diff + 调用链定位 + 签发/校验审查哈希戳 (.git/.aegis-stamp)
 │   ├── learn.mjs                # 双层自进化经验沉淀（仓内 .aegis/ + 全局 ~/.aegis/custom/，升级不丢）
@@ -737,6 +743,7 @@ flowchart TD
 | **`aegis init [--scope auto\|backend\|frontend\|fullstack]`** | 进入任意新/老项目时执行 | 自动嗅探项目形态，按端纯净剪裁 `AGENTS.md`、`.guardrails.json`、`.ast-grep/rules/` 与 `lefthook.yml`（绝无跨端残留；全栈 Monorepo 自动在 `server/` 与 `web/` 等子目录双向投放隔离卡）并激活双 Git Hooks。 |
 | **`aegis check [--staged]`** | Agent 完工前 & `pre-commit` | 按 `projectScope` 运行 `0` 依赖分端红线引擎（通用冲突/断点/密钥 + 后端/前端分端规则 + 已沉淀 `0-Token` 红线），并在内核断网沙盒里并行调度本机已装的 `gitleaks`、`ast-grep`、`squawk`、`ruff`。 |
 | **`aegis check-commit`** | `PreToolUse` & `commit-msg` 钩子 | 物理核验 `<type>(<scope>): <subject>` 格式、标题 `<= 72` 字符、拦截 `fix bug` / `update` / `wip` 等敷衍水词，以及拦截 `refactor` 夹带 `fix` 混提。 |
+| **`aegis task lock / verify / unlock`** | 拆单开工、实测验收、提交后 | 按本次拆单 `allowed_paths` 激活 `.git/.aegis-task-scope.json` 写前物理锁（防止子代理/主代理越界改隔壁模块），并将实测通过的测试退出码与命令绑定到当前 Diff 哈希（`.git/.aegis-verify.json`）。 |
 | **`aegis learn [add\|list\|promote\|remove]`** | 纠偏后或审查复盘时（人或 `aegis-learn` 技能触发） | 把新踩的坑与反模式沉淀到项目级（`.aegis/` + `.guardrails.json`）或全局级（`~/.aegis/custom/`），并优先编译为 `PreToolUse` + `aegis check` 的 **`0-Token` 物理拦截**（支持从单项目一键 `promote` 到全局）。 |
 | **`aegis review [--stamp]`** | 编码完成准备交付前 | 自动打包“项目适配卡 + `git diff` + 上下游调用链线索”交给独立只读 `code-auditor`；输出 `APPROVED (0 Blocker)` 时按当前暂存区 Diff 哈希在 `.git/.aegis-stamp` 盖章——开启严格模式后，**没过独立审查或审后又偷改过代码，物理禁止 `git commit`**。 |
 | **`aegis doctor`** | 日常排障与环境巡检 | 一键检查三端 Agent 配置是否漂移、本机配置有无明文密钥或高危 `npx -y @latest` 远程 MCP，并在断网沙盒内实测所有开源检查 CLI 确认 `0` 外联。 |

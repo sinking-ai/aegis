@@ -17,9 +17,9 @@ description: 执行 Aegis 任务接单消歧、S/M/L 复杂度分级、只读勘
    - 查待改文件行数水位：若 `>1,500` 行且需大改，第 1 个子任务先拆成“抽离子文件纯 `refactor` 提交”。
 
 3. **按「可独立验证的原子提交」自底向上拆单**
-   - 顺序：`1. 前置纯 refactor（按需，0 行为变化）` ➔ `2. 幂等 SQL 迁移与跨端接口契约` ➔ `3. 后端实现 + L2/L3` ➔ `4. 前端实现 + L2/L3`。
-   - 为自己或派生子代理写出**四要素派单卡**：`① 目标与指定标准件`、`② allowed_paths / forbidden_paths`、`③ 专项红线`、`④ DoD 与校验命令`。
+   - 顺序：`1. 前置纯 refactor（按需，0 行为变化）` ➔ `2. 幂等 SQL 迁移与跨端接口契约` ➔ `3. 后端实现（复杂业务按 Domain+单测 ➔ Ports ➔ UseCase ➔ 外层 infra/handler ➔ 入口组装「从里往外写」；无业务规则的纯查询 query/ 豁免硬塞三层）+ L2/L3` ➔ `4. 前端实现 + L2/L3`。
+   - 为自己或派生子代理写出**四要素派单卡**：`① 目标与指定标准件`、`② allowed_paths / forbidden_paths`、`③ 专项红线`、`④ DoD 与校验命令`；动笔前执行 `aegis task lock --name "<子任务>" --allow "<allowed_paths>"` 激活写前物理锁（派单给子代理时可附带 `AEGIS_ALLOWED_PATHS` 与 `AEGIS_SUBAGENT_LOCK=1`）。
 
 4. **一步一验 & 三大止损熔断（Re-plan Stop-Loss）**
-   - 每步完立即运行静态与测试校验；
+   - 每步完运行 `aegis task verify -- "<校验命令>"` 记录绑定当前 Diff 的实测通过凭据；交付提交后运行 `aegis task unlock`；
    - 一旦遇到 **① 现实假设推翻**、**② 同一报错连修 2 次未过**、**③ 必须突破原 `allowed_paths` 或改全局壳/新加依赖**，立即停手重规划或向用户请示，严禁硬打补丁。

@@ -19,6 +19,24 @@
   "monolithMaxNetGrowth": 30,
   "strictDependencyGate": false,
   "requireReviewStamp": false,
+  "requireVerifiedTest": false,
+  "architecture": {
+    "enabled": true,
+    "ignoreTests": true,
+    "enforceModuleIsolation": true,
+    "layers": {
+      "domain": ["domain", "entities"],
+      "ports": ["port", "ports"],
+      "usecase": ["usecase", "usecases", "application"],
+      "outer": [
+        "infra", "infrastructure", "adapter", "adapters",
+        "dao", "handler", "handlers", "controller", "controllers",
+        "router", "routes", "delivery", "transport"
+      ],
+      "queryBypass": ["query", "queries", "readmodel", "read_model"],
+      "compositionRoots": ["cmd", "di", "bootstrap"]
+    }
+  },
   "backend": {
     "enabled": true,
     "forbidExplicitRowLocks": true,

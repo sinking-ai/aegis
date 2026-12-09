@@ -6,7 +6,8 @@
 - **项目形态 / 技术栈**：`backend` ｜ {{TECH_STACK}}
 - **唯一权威工作区**：`{{REPO_PATH}}`（并行分支统一用 `git worktree`，禁止多副本开发）
 - **有效后端目录**：{{ACTIVE_DIRS}}
-- **永久冻结 / 禁止写入目录**：`legacy/`、`third_party/`、`test-reports/`（未经当轮明确授权严禁改动）
+- **永久冻结 / 禁止写入目录**：`legacy/`、`third_party/`、`test-reports/`（未经当轮明确授权严禁改动；动笔前用 `aegis task lock --allow ...` 锁白名单）
+- **整洁架构与从里往外写**：`domain / ports / usecase` 内核严禁反向 `import` ORM/Web 框架/配置/跨模块私有模型，实现只在入口一处注入；复杂业务按 `Domain+单测 ➔ Ports ➔ UseCase ➔ 外层实现 ➔ 入口` 编写，**无业务规则的纯查询（`query/`）不硬塞三层**
 - **全局保护入口**：{{GLOBAL_SHELL_FILES}}
 
 ## 2. 本项目「后端唯一公共标准件」清单（严禁造第二套）

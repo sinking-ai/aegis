@@ -43,8 +43,8 @@
 子任务 2 [数据与契约层 db / contract]
   └── 设计双向幂等 SQL 迁移（并注册）+ 对齐跨端 API 路径/字段/显式状态枚举
        ▼
-子任务 3 [后端业务与安全层 feat/fix(backend)]
-  └── 复用标准件实现 Service 鉴权(Fail-Closed)/短事务/限流 ➔ 跑通后端 L2/L3 ➔ 独立 Commit 2
+子任务 3 [后端业务与安全层 feat/fix(backend) —— 从里往外写]
+  └── 复杂业务按「Domain 纯规则+单测 ➔ Ports 接口 ➔ UseCase 编排/ScopeGuard ➔ 外层 infra/adapter/handler ➔ 入口组装」推进（没有业务规则的纯查询 query/ 豁免硬塞三层）➔ 跑通后端 L2/L3 ➔ 独立 Commit 2
        ▼
 子任务 4 [前端与客户端层 feat/fix(frontend)]
   └── 统一 services/ 对接 + 正常/空/错/0值/AbortController 竞态 ➔ 跑通前端 L2/L3 ➔ 独立 Commit 3
@@ -54,7 +54,7 @@
 
 ## 四、《子任务 / Subagent / Swarm 四要素派单卡》标准模板
 
-无论是给自己列的执行清单，还是派发给子代理 / Swarm Worker 的 Brief，**缺以下任何一项都不准开工**：
+无论是给自己列的执行清单，还是派发给子代理 / Swarm Worker 的 Brief，**缺以下任何一项都不准开工**；中大型或并行派单在动笔前运行 `aegis task lock --name "<子任务>" --allow "<allowed_paths>"` 激活写前物理锁（派给子代理时可附加 `AEGIS_ALLOWED_PATHS` 与 `AEGIS_SUBAGENT_LOCK=1` 环境变量）：
 
 ```markdown
 ### 子任务：[名称]（对应提交类型：refactor / feat / fix）
@@ -62,13 +62,13 @@
    - 要解决的具体问题：...
    - 必须复用的本项目唯一标准件：`<来自 AGENTS.md 的路径>`
 2. **物理路径边界（Strict Scope）**：
-   - `allowed_paths`（唯一允许写入）：`<仅列本次明确授权的文件或目录>`
+   - `allowed_paths`（唯一允许写入）：`<仅列本次明确授权的文件或目录>`（执行 `aegis task lock --allow ...` 物理锁定）
    - `forbidden_paths`（绝对禁区）：`legacy/`、`third_party/`、全局壳文件、另一端目录
 3. **本步专项硬红线**：
-   - （如后端 SQL 四禁/短事务、前端禁裸 `any`/禁组件裸 `fetch`/禁 `display: none`、`fix` 必补回归测试、`refactor` 零行为变更）
+   - （如后端整洁架构向内依赖/SQL 四禁/短事务、前端禁裸 `any`/禁组件裸 `fetch`/禁 `display: none`、`fix` 必补回归测试、`refactor` 零行为变更）
 4. **完成定义（DoD）与必跑命令**：
-   - 必须跑通：`aegis check --staged && <L1/L2 具体测试命令>`
-   - 提交前需过独立只读 `code-auditor` (`0 Blocker`) + `aegis review --stamp`
+   - 必须跑通：`aegis task verify -- "<L1/L2 具体测试命令>" && aegis check --staged`
+   - 提交前需过独立只读 `code-auditor` (`0 Blocker`) + `aegis review --stamp`，提交后 `aegis task unlock`
 ```
 
 ---

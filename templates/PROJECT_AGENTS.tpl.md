@@ -6,7 +6,8 @@
 - **项目形态 / 技术栈**：`fullstack` ｜ {{TECH_STACK}}
 - **唯一权威工作区**：`{{REPO_PATH}}`（并行分支统一用 `git worktree`，禁止多副本开发）
 - **后端目录 / 前端目录**：{{ACTIVE_DIRS}}
-- **永久冻结 / 禁止写入目录**：`legacy/`、`third_party/`、`test-reports/`（未经当轮明确授权严禁改动）
+- **永久冻结 / 禁止写入目录**：`legacy/`、`third_party/`、`test-reports/`（未经当轮明确授权严禁改动；动笔前用 `aegis task lock --allow ...` 锁白名单）
+- **后端整洁架构红线**：`domain / ports / usecase` 内核严禁反向引用 ORM/框架/配置/跨模块私有模型，只在程序入口一处组装；复杂业务从里往外写，**无业务规则的纯查询（`query/`）不硬塞三层**
 - **全局壳保护文件**：{{GLOBAL_SHELL_FILES}}
 
 ## 2. 本项目「唯一公共标准件」清单（前后端严格分列，严禁造第二套）

@@ -10,12 +10,13 @@ description: 执行 Aegis 分端（后端/前端/全栈）研发工作流核对�
    - `fix`：确认直击根因（无前端正则擦屁股或后端吞错）、最小爆炸半径、**已补齐防回归测试**；
    - `refactor`：确认外部行为 100% 不变且**未混入功能修改或修 Bug**（混提必须拆两次提交）。
 
-2. **运行内核断网静态门禁与提交规范预检**
+2. **运行内核断网静态门禁、绑定实测凭据与提交规范预检**
    ```bash
+   aegis task verify -- "<L1/L2 测试命令>"
    aegis check --staged
    aegis check-commit --message "<type>(<scope>): <subject>"
    ```
-   （若尚未暂存，可先使用 `aegis check --all` 自检工作区全部改动。）
+   （若尚未暂存，可先使用 `aegis check --all` 自检工作区全部改动；`aegis task verify` 会将测试通过凭据绑定到当前 Diff 哈希。）
 
 3. **生成审查上下文包（可选快速汇总）**
    ```bash
@@ -27,11 +28,12 @@ description: 执行 Aegis 分端（后端/前端/全栈）研发工作流核对�
    - 必须通过 `invoke_subagent` 调用 `code-auditor`（或在独立只读会话中使用 `templates/code-auditor.md`）。
    - 只要报告中存在 `>= 1` 条 `[Blocker]`，必须回到编码流程逐条修复并重跑 `aegis check` 与二次复审。
 
-5. **签发防漏审印章（当 `code-auditor` 输出 `APPROVED (0 Blocker)` 后）**
+5. **签发防漏审印章并解锁任务边界（当 `code-auditor` 输出 `APPROVED (0 Blocker)` 后）**
    ```bash
    aegis review --stamp --reviewer code-auditor
+   aegis task unlock
    ```
-   印章会绑定当前 Diff 的 SHA-256 哈希到 `.git/.aegis-stamp`；如果之后又改动了任何代码，旧印章自动失效。
+   印章会绑定当前 Diff 的 SHA-256 哈希与最近实测通过凭据到 `.git/.aegis-stamp`；如果之后又改动了任何代码，旧印章自动失效。
 
 6. **按所属端核对 `L1 / L2 / L3` 真实验收等级并如实汇报**
    - **后端 `L1–L3`**：`L1` 构建/静态门禁 ➔ `L2` 同引擎真实 DB 迁移与零值落盘 + 独立进程三样本 ➔ `L3` 多角色跨租户 `403` 闭环 + `30~50` 并发压测；
