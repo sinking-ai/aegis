@@ -19,6 +19,13 @@ import {
   removeLearnedRule,
 } from '../core/learn.mjs';
 import { buildReviewPacket, verifyReviewStamp, writeReviewStamp } from '../core/review-pack.mjs';
+import {
+  checkTaskVerification,
+  getTaskScope,
+  lockTaskScope,
+  recordTaskVerification,
+  unlockTaskScope,
+} from '../core/task-scope.mjs';
 import { runGuardrailsCheck } from '../core/verify-guardrails.mjs';
 
 function makeTmpDir(prefix) {
@@ -509,6 +516,7 @@ test('initProject 三种形态 (backend / frontend / fullstack) 自动识别、�
     const feGuard = JSON.parse(fs.readFileSync(path.join(feDir, '.guardrails.json'), 'utf8'));
     assert.equal(feGuard.projectScope, 'frontend');
     assert.equal('sql' in feGuard, false);
+    assert.equal('architecture' in feGuard, false);
     assert.equal(feGuard.backend.enabled, false);
     assert.equal(fs.existsSync(path.join(feDir, '.ast-grep/rules/aegis-frontend.yml')), true);
     assert.equal(fs.existsSync(path.join(feDir, '.ast-grep/rules/aegis-backend.yml')), false);
@@ -561,6 +569,14 @@ test('initProject 三种形态 (backend / frontend / fullstack) 自动识别、�
     assert.equal(
       fs.readFileSync(path.join(pkgRoot, 'templates/aegis-learn-skill.md'), 'utf8'),
       fs.readFileSync(path.join(pkgRoot, 'skills/aegis-learn/SKILL.md'), 'utf8')
+    );
+    assert.equal(
+      fs.readFileSync(path.join(pkgRoot, 'templates/code-auditor.md'), 'utf8'),
+      fs.readFileSync(path.join(pkgRoot, 'agents/code-auditor.md'), 'utf8')
+    );
+    assert.equal(
+      fs.readFileSync(path.join(pkgRoot, 'templates/code-review-skill.md'), 'utf8'),
+      fs.readFileSync(path.join(pkgRoot, 'skills/code-review/SKILL.md'), 'utf8')
     );
   } finally {
     fs.rmSync(beDir, { recursive: true, force: true });
@@ -738,5 +754,201 @@ test('self-evolution (aegis learn): 项目级沉淀、防爆防自锁、0-Token 
     fs.rmSync(fakeHome, { recursive: true, force: true });
     fs.rmSync(repoA, { recursive: true, force: true });
     fs.rmSync(repoB, { recursive: true, force: true });
+  }
+});
+
+test('arch-guard: 整洁架构向内依赖守卫、跨模块隔离、纯查询 CQRS 豁免与入口装配放行', () => {
+  const repo = makeTmpDir('aegis-arch-');
+  try {
+    initGitRepo(repo);
+    fs.writeFileSync(path.join(repo, '.guardrails.json'), JSON.stringify({ projectScope: 'backend' }));
+    fs.mkdirSync(path.join(repo, 'internal/order/domain'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'internal/order/domain/order.go'),
+      'package domain\n\nimport (\n\t"errors"\n)\n\nvar ErrEmpty = errors.New("empty")\n'
+    );
+    execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' });
+    execFileSync('git', ['commit', '-m', 'chore(init): seed order domain'], { cwd: repo, stdio: 'pipe' });
+
+    // 1. PreToolUse 毫秒级拦截：domain 逆向引入 gorm、@prisma/client、fastapi、process.env 与 ../infra/db
+    for (const [relPath, snippet] of [
+      ['internal/order/domain/order.go', '\t"gorm.io/gorm"\n'],
+      ['modules/billing/domain/invoice.ts', "import { PrismaClient } from '@prisma/client';\n"],
+      ['modules/billing/domain/rule.py', 'from fastapi import Request\n'],
+      ['modules/billing/domain/calc.ts', 'const k = process.env.SECRET_KEY;\n'],
+      ['internal/order/usecase/pay.ts', "import { db } from '../infra/mysql';\n"],
+      ['internal/order/ports/repo.ts', "import { payUseCase } from '../usecase/pay';\n"],
+      ['modules/order/usecase/sync.ts', "import { tbl } from '../../billing/infra/billing_orm';\n"],
+    ]) {
+      const res = evaluatePreToolHook(
+        {
+          toolCall: {
+            name: 'edit_file',
+            args: { Path: path.join(repo, relPath), Replacement: snippet },
+          },
+        },
+        { cwd: repo }
+      );
+      assert.equal(res.decision, 'deny', `Expected deny for ${relPath} snippet: ${snippet}`);
+      assert.match(res.reason, /整洁架构/);
+    }
+
+    // 2. PreToolUse 放行：ports 引 domain、usecase 引 domain & ports、cmd 入口注入外层、query/ 纯查询、*_test.go 单测
+    for (const [relPath, snippet] of [
+      ['internal/order/ports/repo.go', 'package ports\n\nimport "app/internal/order/domain"\n'],
+      ['internal/order/usecase/create.go', 'package usecase\n\nimport (\n\t"app/internal/order/domain"\n\t"app/internal/order/ports"\n)\n'],
+      ['cmd/api/main.go', 'package main\n\nimport (\n\t"github.com/gin-gonic/gin"\n\t"app/internal/order/infra"\n\t"app/internal/order/usecase"\n)\n'],
+      ['internal/order/query/order_list_query.go', 'package query\n\nimport "gorm.io/gorm"\n'],
+      ['internal/order/usecase/create_test.go', 'package usecase\n\nimport "gorm.io/gorm"\n'],
+    ]) {
+      const res = evaluatePreToolHook(
+        {
+          toolCall: {
+            name: 'write_file',
+            args: { Path: path.join(repo, relPath), Content: snippet },
+          },
+        },
+        { cwd: repo }
+      );
+      assert.equal(res.decision, 'allow', `Expected allow for ${relPath}, got: ${res.reason}`);
+    }
+
+    // 3. Git diff 门禁：Go 多行 import 块仅加了一行 "gorm.io/gorm" 也能被 runGuardrailsCheck 精准抓出
+    fs.writeFileSync(
+      path.join(repo, 'internal/order/domain/order.go'),
+      'package domain\n\nimport (\n\t"errors"\n\t"gorm.io/gorm"\n)\n\nvar ErrEmpty = errors.New("empty")\n'
+    );
+    execFileSync('git', ['add', 'internal/order/domain/order.go'], { cwd: repo, stdio: 'pipe' });
+    const badDiff = runGuardrailsCheck(repo, { staged: true, runExternalCli: false });
+    assert.equal(badDiff.ok, false);
+    assert.ok(badDiff.errors.some((e) => e.includes('技术侵入内核') && e.includes('gorm.io/gorm')));
+
+    // 恢复干净并在 query/ 与 cmd/api/main.go 合法写入，验证 diff 全绿通过
+    fs.writeFileSync(
+      path.join(repo, 'internal/order/domain/order.go'),
+      'package domain\n\nimport (\n\t"errors"\n)\n\nvar ErrEmpty = errors.New("empty")\n'
+    );
+    fs.mkdirSync(path.join(repo, 'internal/order/query'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'internal/order/query/list_query.go'),
+      'package query\n\nimport "gorm.io/gorm"\n\nfunc List(db *gorm.DB) {}\n'
+    );
+    fs.mkdirSync(path.join(repo, 'cmd/api'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'cmd/api/main.go'),
+      'package main\n\nimport "github.com/gin-gonic/gin"\n\nfunc main() { _ = gin.New() }\n'
+    );
+    execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' });
+    const cleanDiff = runGuardrailsCheck(repo, { staged: true, runExternalCli: false });
+    assert.equal(cleanDiff.ok, true, `Expected pass for query/ + main.go, got: ${cleanDiff.errors.join('; ')}`);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('task-scope: 动态任务白名单写前锁、防前缀绕过、子代理禁解锁、实测凭据绑定与自动失效', () => {
+  const pkgRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const cliPath = path.join(pkgRoot, 'bin', 'aegis.mjs');
+  const repo = makeTmpDir('aegis-task-');
+  try {
+    initGitRepo(repo);
+    fs.mkdirSync(path.join(repo, 'internal/order/domain'), { recursive: true });
+    fs.mkdirSync(path.join(repo, 'internal/payment'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'internal/order/domain/order.go'), 'package domain\n');
+    fs.writeFileSync(path.join(repo, 'internal/payment/pay.go'), 'package payment\n');
+    execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' });
+    execFileSync('git', ['commit', '-m', 'chore(init): seed repo'], { cwd: repo, stdio: 'pipe' });
+
+    // 1. CLI 锁定允许路径，且不污染 git status
+    execFileSync(
+      'node',
+      [cliPath, 'task', 'lock', '--name', 'order-core', '--allow', 'internal/order/domain,internal/order/ports', '--cwd', repo],
+      { encoding: 'utf8' }
+    );
+    assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: repo, encoding: 'utf8' }).trim(), '');
+    assert.equal(getTaskScope(repo).name, 'order-core');
+
+    // 2. 放行白名单目录，拦截隔壁模块与同名 PREFIX 逃逸 (domain_extra)
+    assert.equal(
+      evaluatePreToolHook(
+        { toolCall: { name: 'write_file', args: { Path: path.join(repo, 'internal/order/domain/entity.go'), Content: 'package domain\n' } } },
+        { cwd: repo }
+      ).decision,
+      'allow'
+    );
+    const outScope = evaluatePreToolHook(
+      { toolCall: { name: 'write_file', args: { Path: path.join(repo, 'internal/payment/pay.go'), Content: 'package payment\n' } } },
+      { cwd: repo }
+    );
+    assert.equal(outScope.decision, 'deny');
+    assert.match(outScope.reason, /任务范围锁/);
+
+    const prefixTrick = evaluatePreToolHook(
+      { toolCall: { name: 'write_file', args: { Path: path.join(repo, 'internal/order/domain_extra/hack.go'), Content: 'package hack\n' } } },
+      { cwd: repo }
+    );
+    assert.equal(prefixTrick.decision, 'deny');
+
+    // 3. AEGIS_SUBAGENT_LOCK=1 禁止受限子代理私自解锁
+    const prevSubLock = process.env.AEGIS_SUBAGENT_LOCK;
+    process.env.AEGIS_SUBAGENT_LOCK = '1';
+    try {
+      const unlockAttempt = evaluatePreToolHook(
+        { toolCall: { name: 'run_command', args: { CommandLine: 'aegis task unlock' } } },
+        { cwd: repo }
+      );
+      assert.equal(unlockAttempt.decision, 'deny');
+      assert.match(unlockAttempt.reason, /子代理范围锁/);
+    } finally {
+      if (prevSubLock === undefined) delete process.env.AEGIS_SUBAGENT_LOCK;
+      else process.env.AEGIS_SUBAGENT_LOCK = prevSubLock;
+    }
+
+    // 4. git diff 提交门禁同样兜底拦截越界文件；解封后恢复
+    fs.writeFileSync(path.join(repo, 'internal/payment/pay.go'), 'package payment\nvar x = 1\n');
+    execFileSync('git', ['add', 'internal/payment/pay.go'], { cwd: repo, stdio: 'pipe' });
+    const diffScopeFail = runGuardrailsCheck(repo, { staged: true, runExternalCli: false });
+    assert.equal(diffScopeFail.ok, false);
+    assert.ok(diffScopeFail.errors.some((e) => e.includes('[任务范围越界]')));
+
+    unlockTaskScope(repo);
+    assert.equal(getTaskScope(repo), null);
+
+    // 5. 实测凭据绑定：CLI `-- node --version` 正常转发，审查包展示已绑定，再改代码自动失效
+    fs.writeFileSync(path.join(repo, 'internal/order/domain/order.go'), 'package domain\nconst Version = 2\n');
+    execFileSync('git', ['add', 'internal/order/domain/order.go'], { cwd: repo, stdio: 'pipe' });
+
+    const missingVerify = runGuardrailsCheck(repo, { staged: true, requireTest: true, runExternalCli: false });
+    assert.equal(missingVerify.ok, false);
+    assert.ok(missingVerify.errors.some((e) => e.includes('未通过真实验收凭据校验')));
+
+    execFileSync(
+      'node',
+      [cliPath, 'task', 'verify', '--cwd', repo, '--', 'node', '--version'],
+      { encoding: 'utf8' }
+    );
+    assert.equal(checkTaskVerification(repo, { staged: true }).valid, true);
+    const verifiedCheck = runGuardrailsCheck(repo, { staged: true, requireTest: true, runExternalCli: false });
+    assert.equal(verifiedCheck.ok, true, `Expected pass after verify, got: ${verifiedCheck.errors.join('; ')}`);
+
+    const packet = buildReviewPacket(repo, { staged: true });
+    assert.match(packet, /实测通过凭据.*已绑定当前 Diff/);
+
+    // 再次改动代码后，原有实测凭据立即作废
+    fs.writeFileSync(path.join(repo, 'internal/order/domain/order.go'), 'package domain\nconst Version = 3\n');
+    execFileSync('git', ['add', 'internal/order/domain/order.go'], { cwd: repo, stdio: 'pipe' });
+    assert.equal(checkTaskVerification(repo, { staged: true }).valid, false);
+    const staleVerify = runGuardrailsCheck(repo, { staged: true, requireTest: true, runExternalCli: false });
+    assert.equal(staleVerify.ok, false);
+
+    // 顺带验证编程导出的 lock/record 也可直接调用
+    lockTaskScope(repo, { allow: ['internal/order/domain'] });
+    const rec = recordTaskVerification(repo, { command: 'node -e "process.exit(0)"' });
+    assert.equal(rec.ok, true);
+    const { stamp } = writeReviewStamp(repo, { staged: true, requireTest: true });
+    assert.equal(stamp.verifiedCommand, 'node -e "process.exit(0)"');
+    assert.equal(verifyReviewStamp(repo, { staged: true }).valid, true);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
   }
 });
