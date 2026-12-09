@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { learnRule } from '../core/learn.mjs';
 import {
   clearHandoff,
@@ -26,7 +27,7 @@ function initGitRepo(dir) {
 }
 
 test('session-memory A (跨窗口防失忆): handoff 进度胶囊 + SessionStart 双向注入 + 占位符过滤与密钥脱敏', () => {
-  const pkgRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const cliPath = path.join(pkgRoot, 'bin', 'aegis.mjs');
   const fakeHome = makeTmpDir('aegis-sm-a-home-');
   const repo = makeTmpDir('aegis-sm-a-repo-');

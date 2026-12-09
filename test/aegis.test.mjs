@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   detectCircularDependencies,
   loadProjectImportAliases,
@@ -354,7 +355,7 @@ test('init, installGlobal & uninstallGlobal: 在隔离假 HOME 中验证三端�
 });
 
 test('open-source packaging: index.mjs 编程导出、根目录原生 plugin.json 与 hooks.json 动态解析均可正常执行', async () => {
-  const pkgRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const api = await import('../index.mjs');
   for (const fn of [
     'validateCommitMessage',
@@ -384,36 +385,28 @@ test('open-source packaging: index.mjs 编程导出、根目录原生 plugin.jso
 
   const hooksJson = JSON.parse(fs.readFileSync(path.join(pkgRoot, 'hooks.json'), 'utf8'));
   const hookCmd = hooksJson['aegis-pre-tool'].PreToolUse[0].hooks[0].command;
-  const shellRes = execFileSync(
-    process.platform === 'win32' ? 'cmd' : 'sh',
-    process.platform === 'win32' ? ['/c', hookCmd] : ['-c', hookCmd],
-    {
-      cwd: pkgRoot,
-      env: { ...process.env, PLUGIN_ROOT: pkgRoot },
-      input: JSON.stringify({
-        toolCall: { name: 'run_command', args: { CommandLine: 'git commit --no-verify -m x' } },
-      }),
-      encoding: 'utf8',
-    }
-  );
+  const shellRes = execSync(hookCmd, {
+    cwd: pkgRoot,
+    env: { ...process.env, PLUGIN_ROOT: pkgRoot },
+    input: JSON.stringify({
+      toolCall: { name: 'run_command', args: { CommandLine: 'git commit --no-verify -m x' } },
+    }),
+    encoding: 'utf8',
+  });
   const parsed = JSON.parse(shellRes.trim());
   assert.equal(parsed.decision, 'deny');
 
   // 同时验证根目录 hooks.json 中新增的 SessionStart 生命周期钩子可执行
   const ssCmd = hooksJson['aegis-lifecycle'].SessionStart[0].command;
-  const ssOut = execFileSync(
-    process.platform === 'win32' ? 'cmd' : 'sh',
-    process.platform === 'win32' ? ['/c', ssCmd] : ['-c', ssCmd],
-    {
-      cwd: pkgRoot,
-      env: { ...process.env, PLUGIN_ROOT: pkgRoot },
-      input: JSON.stringify({
-        conversationId: 'test-pkg-session',
-        workspacePaths: [pkgRoot],
-      }),
-      encoding: 'utf8',
-    }
-  );
+  const ssOut = execSync(ssCmd, {
+    cwd: pkgRoot,
+    env: { ...process.env, PLUGIN_ROOT: pkgRoot },
+    input: JSON.stringify({
+      conversationId: 'test-pkg-session',
+      workspacePaths: [pkgRoot],
+    }),
+    encoding: 'utf8',
+  });
   const ssParsed = JSON.parse(ssOut.trim());
   assert.equal(Boolean(ssParsed.injectSteps?.[0]?.systemMessage?.systemMessage), true);
   // 清理测试在 pkgRoot .git/.aegis-sessions 下落下的会话状态文件
@@ -598,7 +591,7 @@ test('initProject 三种形态 (backend / frontend / fullstack) 自动识别、�
     assert.equal(subFeAgents.includes(os.homedir()), false);
 
     // 4. 验证六件套标准包齐全且规则/技能内容一致
-    const pkgRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+    const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
     for (const stdFile of [
       'TASK_BREAKDOWN_STANDARD.md',
       'BACKEND_STANDARD.md',
@@ -926,7 +919,7 @@ test('arch-guard: 整洁架构向内依赖守卫、跨模块隔离、纯查询 C
 });
 
 test('task-scope: 动态任务白名单写前锁、防前缀绕过、子代理禁解锁、实测凭据绑定与自动失效', () => {
-  const pkgRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const cliPath = path.join(pkgRoot, 'bin', 'aegis.mjs');
   const repo = makeTmpDir('aegis-task-');
   try {
@@ -1192,7 +1185,7 @@ test('hardening B (密钥脱敏/锁文件豁免/提示词注入防御): 绝不�
 });
 
 test('hardening C (路径别名 + 循环依赖 + 存量基线棘轮): tsconfig/go.mod 别名解析、环路拦截与 baseline 只减不增', () => {
-  const pkgRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const cliPath = path.join(pkgRoot, 'bin', 'aegis.mjs');
   const repo = makeTmpDir('aegis-hardc-');
   try {

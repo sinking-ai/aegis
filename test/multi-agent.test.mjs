@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   createDshPlugin,
   createOpenCodePlugin,
@@ -28,7 +28,7 @@ function initGitRepo(dir) {
 }
 
 test('multi-agent A (多方言协议归一化): Gemini CLI / Cline SEARCH-REPLACE / Qwen / Kimi exit2 精准拦截与响应格式', () => {
-  const pkgRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const cliPath = path.join(pkgRoot, 'bin', 'aegis.mjs');
   const repo = makeTmpDir('aegis-ma-a-');
   const fakeHome = makeTmpDir('aegis-ma-a-home-');

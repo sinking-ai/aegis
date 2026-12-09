@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node -e \"var f=require('fs'),p=require('path'),o=require('os'),c=require('child_process'),e=process.env,h='';try{h=o.homedir()}catch(x){}for(var d of[e.PLUGIN_ROOT,e.AGY_PLUGIN_ROOT,h?p.join(h,'.aegis'):'',h?p.join(h,'.gemini','config','plugins','aegis'):'',p.join('.agents','plugins','aegis'),'.']){if(d){var b=p.resolve(d,'bin','aegis.mjs');if(f.existsSync(b)){var s=f.readFileSync(0,'utf8');var r=c.spawnSync(process.execPath,[b,'hook','pre-tool-use'],{input:s,encoding:'utf8'});process.stdout.write(r.stdout||'{\\\"decision\\\":\\\"allow\\\"}');process.exit(0);}}}process.stdout.write('{\\\"decision\\\":\\\"allow\\\"}')\"",
+            "command": "node -e \"var f=require('fs'),p=require('path'),o=require('os'),c=require('child_process'),e=process.env,h='';try{h=o.homedir()}catch(x){}for(var d of[e.PLUGIN_ROOT,e.AGY_PLUGIN_ROOT,h?p.join(h,'.aegis'):'',h?p.join(h,'.gemini','config','plugins','aegis'):'',p.join('.agents','plugins','aegis'),'.']){if(d){var b=p.resolve(d,'bin','aegis.mjs');if(f.existsSync(b)){var s=f.readFileSync(0,'utf8');var r=c.spawnSync(process.execPath,[b,'hook','pre-tool-use'],{input:s,encoding:'utf8'});process.stdout.write(r.stdout||JSON.stringify({decision:'allow'}));process.exit(0);}}}process.stdout.write(JSON.stringify({decision:'allow'}))\"",
             "timeout": 10
           }
         ]
@@ -33,7 +33,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "node -e \"var f=require('fs'),p=require('path'),o=require('os'),c=require('child_process'),e=process.env,h='';try{h=o.homedir()}catch(x){}for(var d of[e.PLUGIN_ROOT,e.AGY_PLUGIN_ROOT,h?p.join(h,'.aegis'):'',h?p.join(h,'.gemini','config','plugins','aegis'):'',p.join('.agents','plugins','aegis'),'.']){if(d){var b=p.resolve(d,'bin','aegis.mjs');if(f.existsSync(b)){var s=f.readFileSync(0,'utf8');var r=c.spawnSync(process.execPath,[b,'hook','stop'],{input:s,encoding:'utf8'});process.stdout.write(r.stdout||'{\\\"decision\\\":\\\"allow\\\"}');process.exit(0);}}}process.stdout.write('{\\\"decision\\\":\\\"allow\\\"}')\"",
+        "command": "node -e \"var f=require('fs'),p=require('path'),o=require('os'),c=require('child_process'),e=process.env,h='';try{h=o.homedir()}catch(x){}for(var d of[e.PLUGIN_ROOT,e.AGY_PLUGIN_ROOT,h?p.join(h,'.aegis'):'',h?p.join(h,'.gemini','config','plugins','aegis'):'',p.join('.agents','plugins','aegis'),'.']){if(d){var b=p.resolve(d,'bin','aegis.mjs');if(f.existsSync(b)){var s=f.readFileSync(0,'utf8');var r=c.spawnSync(process.execPath,[b,'hook','stop'],{input:s,encoding:'utf8'});process.stdout.write(r.stdout||JSON.stringify({decision:'allow'}));process.exit(0);}}}process.stdout.write(JSON.stringify({decision:'allow'}))\"",
         "timeout": 10
       }
     ]

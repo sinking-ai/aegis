@@ -26,11 +26,12 @@ jobs:
           node-version: ${{ matrix.node-version }}
 
       - name: Run unit and integration tests
-        run: node --test ./test/aegis.test.mjs
+        run: npm test
 
       - name: Verify programmatic entrypoint and CLI help
         run: |
           node ./bin/aegis.mjs help
+          node ./bin/aegis.mjs check --all --no-external
           node -e "import('./index.mjs').then(m => { if (typeof m.evaluatePreToolHook !== 'function') process.exit(1); })"
 
       - name: Verify npm package tarball
