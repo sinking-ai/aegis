@@ -7,7 +7,7 @@ import {
 } from './arch-guard.mjs';
 import { computeViolationFingerprint, loadBaselineSet } from './baseline.mjs';
 import { DEFAULT_CONFIG, loadGuardrailsConfig } from './config.mjs';
-import { gitExec, hasHeadCommit, listUntrackedFiles, resolveRepoRoot } from './git-utils.mjs';
+import { gitExec, listUntrackedFiles, localDiffArgs, resolveRepoRoot } from './git-utils.mjs';
 import { runOfflineSync, whichSync } from './offline-runner.mjs';
 import { verifyReviewStamp } from './review-pack.mjs';
 import { redactSecrets, scanSecretsInText } from './secret-guard.mjs';
@@ -107,31 +107,47 @@ function resolvePrRange(cwd, base) {
   }
   let ancestor;
   let head;
+  let dirty;
   try {
     const target = gitExec(cwd, ['rev-parse', '--verify', '--end-of-options', base.trim() + '^{commit}']).trim();
     head = gitExec(cwd, ['rev-parse', '--verify', 'HEAD^{commit}']).trim();
     ancestor = gitExec(cwd, ['merge-base', target, head]).trim();
+    dirty = gitExec(cwd, ['status', '--porcelain', '--untracked-files=no']).trim();
   } catch {
     throw new Error('--base 无法解析基准提交或找不到与 HEAD 的共同祖先。请检查引用并获取完整历史（fetch-depth: 0）。');
   }
   // Architecture, migration and size checks also read files from the checkout.
-  if (gitExec(cwd, ['status', '--porcelain', '--untracked-files=no']).trim()) {
+  if (dirty) {
     throw new Error('--base 要求已跟踪文件与 HEAD 一致。请先处理未提交的修改，或用 --all 检查工作区。');
   }
   return [ancestor, head];
 }
 
+// With core.quotePath=false Git still C-quotes control characters, quotes
+// and backslashes in patch headers. An unquoted path may end with a tab delimiter.
+function parseDiffTarget(header) {
+  const target = header.slice(4).replace(/\t$/, '');
+  if (!target.startsWith('"')) return target;
+  const escapes = { a: '\x07', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
+  return target.slice(1, -1).replace(/\\([0-7]{3}|.)/g, (_, code) =>
+    code.length === 3 ? String.fromCharCode(parseInt(code, 8)) : escapes[code] ?? code
+  );
+}
+
 function parseUnifiedDiff(diffText) {
   const files = new Map();
   let currentFile = null;
+  let newLine = null;
 
   for (const line of diffText.split('\n')) {
     if (line.startsWith('diff --git ')) {
       currentFile = null;
+      newLine = null;
       continue;
     }
-    if (line.startsWith('+++ ')) {
-      const target = line.slice(4).trim();
+    // Inside a hunk, "+++ " can be an added line beginning with "++ ".
+    if (newLine === null && line.startsWith('+++ ')) {
+      const target = parseDiffTarget(line);
       if (target === '/dev/null') {
         currentFile = null;
       } else {
@@ -146,10 +162,17 @@ function parseUnifiedDiff(diffText) {
       continue;
     }
     if (!currentFile) continue;
-    if (line.startsWith('+') && !line.startsWith('+++')) {
-      currentFile.addedLines.push(line.slice(1));
-    } else if (line.startsWith('-') && !line.startsWith('---')) {
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (hunk) {
+      newLine = Number(hunk[1]);
+    } else if (newLine === null) {
+      continue;
+    } else if (line.startsWith('+')) {
+      currentFile.addedLines.push({ text: line.slice(1), number: newLine++ });
+    } else if (line.startsWith('-')) {
       currentFile.deletedCount += 1;
+    } else if (line.startsWith(' ')) {
+      newLine++;
     }
   }
   return files;
@@ -166,15 +189,14 @@ function matchesPrefixOrSegment(relPath, rulePath) {
 }
 
 function getFileStatusList(cwd, diffArgs) {
-  const out = gitExec(cwd, [...diffArgs, '--name-status', '--']).trim();
-  if (!out) return [];
-  return out.split('\n').map((line) => {
-    const parts = line.split('\t');
-    return {
-      status: parts[0],
-      file: parts[parts.length - 1],
-    };
-  });
+  const parts = gitExec(cwd, [...diffArgs, '--name-status', '-z', '--']).split('\0');
+  const entries = [];
+  for (let i = 0; i < parts.length - 1;) {
+    const status = parts[i++];
+    if (/^[RC]/.test(status)) i++; // Renames and copies include the old path first.
+    entries.push({ status, file: parts[i++] });
+  }
+  return entries;
 }
 
 const PKG_JSON_META_KEYS = new Set([
@@ -223,6 +245,46 @@ function checkAddedDependencyLine(file, line) {
   return false;
 }
 
+function createCheckReport(strictWarnings) {
+  const infos = [];
+  const findings = [];
+
+  // Keep code excerpts and scanner logs in the original text only. Use that
+  // same text for baseline fingerprints before producing either output.
+  function report(ruleId, message, detail = message, file = null, line = null, severity = 'error') {
+    const diagnostic = { ruleId, severity, file: file && redactSecrets(file), line, message };
+    findings.push({ diagnostic, detail });
+  }
+
+  function finish(changedFiles = [], range, baseline) {
+    const errors = [];
+    const warnings = [];
+    const diagnostics = [];
+    let suppressed = 0;
+    for (const { diagnostic, detail } of findings) {
+      if (diagnostic.severity === 'warning') {
+        warnings.push(detail);
+      } else {
+        if (
+          baseline?.size &&
+          diagnostic.ruleId !== 'file.growth' &&
+          baseline.has(computeViolationFingerprint(detail).id)
+        ) {
+          suppressed++;
+          continue;
+        }
+        errors.push(detail);
+      }
+      diagnostics.push(diagnostic);
+    }
+    if (suppressed) infos.push(`已按 .aegis/baseline.json 豁免 ${suppressed} 项历史存量债务（零新增违规）`);
+    const ok = errors.length === 0 && (!strictWarnings || warnings.length === 0);
+    return { ok, errors, warnings, infos, changedFiles, diagnostics, ...(range && { range }) };
+  }
+
+  return { report, finish, infos };
+}
+
 export function runGuardrailsCheck(cwd, options = {}) {
   const {
     base,
@@ -233,27 +295,21 @@ export function runGuardrailsCheck(cwd, options = {}) {
     runExternalCli = true,
   } = options;
 
-  const errors = [];
-  const warnings = [];
-  const infos = [];
+  const { report, finish, infos } = createCheckReport(strictWarnings);
 
   const repoRoot = resolveRepoRoot(cwd);
 
   if (!fs.existsSync(path.join(repoRoot, '.git')) && !execFileSyncSafeGitCheck(repoRoot)) {
-    return {
-      ok: false,
-      errors: ['目标目录不是 Git 仓库，无法执行 diff 门禁检查。'],
-      warnings,
-      infos,
-      changedFiles: [],
-    };
+    report('git.repository', '目标目录不是 Git 仓库，无法执行 diff 门禁检查。');
+    return finish();
   }
 
   const config = loadGuardrailsConfig(repoRoot, { homeDir: options.homeDir });
   const compareCommits = base !== undefined;
-  const useStaged = !compareCommits && (staged || !hasHeadCommit(repoRoot));
+  const useStaged = !compareCommits && staged;
   const includeUntracked = !compareCommits && (options.includeUntracked ?? !useStaged);
-  let range = useStaged ? ['--cached'] : ['HEAD'];
+  let range;
+  let commitRange;
   if (compareCommits) {
     try {
       if (staged || options.includeUntracked) {
@@ -263,10 +319,14 @@ export function runGuardrailsCheck(cwd, options = {}) {
         throw new Error('--base 无法使用本地工作区的审查印章或实测凭据，请在提交前单独校验。');
       }
       range = resolvePrRange(repoRoot, base);
+      commitRange = { from: range[0], to: range[1] };
       infos.push(`已提交变更范围: ${range[0].slice(0, 12)}..${range[1].slice(0, 12)}`);
     } catch (err) {
-      return { ok: false, errors: [err.message], warnings, infos, changedFiles: [] };
+      report('git.base', err.message);
+      return finish();
     }
+  } else {
+    range = localDiffArgs(repoRoot, useStaged);
   }
   const diffArgs = ['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', ...range];
   const diffText = gitExec(repoRoot, [...diffArgs, '-U0', '--src-prefix=a/', '--dst-prefix=b/', '--']);
@@ -285,7 +345,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
           const lines = fs.readFileSync(absPath, 'utf8').split('\n');
           parsedDiff.set(relFile, {
             file: relFile,
-            addedLines: lines,
+            addedLines: lines.map((text, index) => ({ text, number: index + 1 })),
             deletedCount: 0,
           });
         }
@@ -299,7 +359,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
 
   if (changedFiles.length === 0) {
     infos.push(compareCommits ? '指定范围内无已提交变更。' : '工作区/暂存区无代码变更，跳过增量门禁。');
-    return { ok: true, errors, warnings, infos, changedFiles };
+    return finish(changedFiles, commitRange);
   }
 
   const compiledPatterns = (config.forbidCodePatterns || []).map((pat) => new RegExp(pat));
@@ -310,13 +370,13 @@ export function runGuardrailsCheck(cwd, options = {}) {
   for (const item of statusList) {
     for (const frozen of config.frozenPaths || []) {
       if (matchesPrefixOrSegment(item.file, frozen)) {
-        errors.push(`[冻结目录禁止修改] ${item.file} 命中冻结路径规则 "${frozen}"`);
+        report('path.frozen', '禁止修改冻结路径。', `[冻结目录禁止修改] ${item.file} 命中冻结路径规则 "${frozen}"`, item.file);
       }
     }
     if (item.status.startsWith('A')) {
       for (const copyPat of config.forbidCopyPatterns || []) {
         if (path.basename(item.file).includes(copyPat)) {
-          errors.push(`[反拷贝红线] 禁止新增复制粘贴型文件 "${item.file}" (命中 "${copyPat}")`);
+          report('path.copy', '新增文件名命中禁止复制的规则。', `[反拷贝红线] 禁止新增复制粘贴型文件 "${item.file}" (命中 "${copyPat}")`, item.file);
         }
       }
     }
@@ -328,7 +388,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
     for (const file of changedFiles) {
       const verdict = isPathAllowedByTaskScope(file, activeTaskScope);
       if (!verdict.allowed) {
-        errors.push(`[任务范围越界] ${file}: ${verdict.reason}`);
+        report('task.scope', '文件不在当前任务允许的范围内。', `[任务范围越界] ${file}: ${verdict.reason}`, file);
       }
     }
   }
@@ -360,19 +420,19 @@ export function runGuardrailsCheck(cwd, options = {}) {
       const filterAddedLines =
         fileStatus.startsWith('A') || !diffInfo
           ? null
-          : new Set(diffInfo.addedLines.map((l) => l.trim()).filter(Boolean));
+          : new Set(diffInfo.addedLines.map(({ text }) => text.trim()).filter(Boolean));
       const archErrors = scanArchitectureContent(file, fileContent, config.architecture, {
         filterAddedLines,
         cwd: repoRoot,
       });
-      errors.push(...archErrors);
+      for (const error of archErrors) report('architecture.boundary', '检查当前层的依赖方向、配置读取与模块边界。', error, file);
     }
   }
 
   // 1d. 跨文件循环依赖检测
   if (config.architecture?.enabled !== false && config.architecture?.detectCycles !== false) {
     const cycleErrors = detectCircularDependencies(repoRoot, changedFiles, config.architecture);
-    errors.push(...cycleErrors);
+    for (const error of cycleErrors) report('architecture.cycle', '检测到跨文件循环依赖。', error);
   }
 
   // 2. 迁移注册检查（仅后端开启时执行）
@@ -388,7 +448,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
         ) {
           const base = path.basename(item.file);
           if (!regText.includes(base)) {
-            errors.push(`[孤儿迁移拦截] 新增迁移 ${item.file} 未注册到 ${config.sql.migrationRegistryFile}`);
+            report('sql.migration', '请将新增迁移加入注册文件。', `[孤儿迁移拦截] 新增迁移 ${item.file} 未注册到 ${config.sql.migrationRegistryFile}`, item.file);
           }
         }
       }
@@ -405,8 +465,8 @@ export function runGuardrailsCheck(cwd, options = {}) {
       const totalLines = fs.readFileSync(abs, 'utf8').split('\n').length;
       const netGrowth = info.addedLines.length - info.deletedCount;
       if (totalLines > config.monolithLineThreshold && netGrowth > config.monolithMaxNetGrowth) {
-        errors.push(
-          `[巨石文件防增肥] ${file} 共 ${totalLines} 行 (> ${config.monolithLineThreshold})，本次净增 +${netGrowth} 行超过上限 +${config.monolithMaxNetGrowth}，请拆分子文件。`
+        report('file.growth', '超长文件净增行数超过上限，请拆分文件。',
+          `[巨石文件防增肥] ${file} 共 ${totalLines} 行 (> ${config.monolithLineThreshold})，本次净增 +${netGrowth} 行超过上限 +${config.monolithMaxNetGrowth}，请拆分子文件。`, file
         );
       }
     }
@@ -417,7 +477,9 @@ export function runGuardrailsCheck(cwd, options = {}) {
     const isUiComponentOrPage =
       /(?:^|\/)(?:components|pages|views)\//.test(file) && /\.(?:tsx|jsx|vue)$/.test(file);
 
-    for (const line of info.addedLines) {
+    for (const { text: line, number } of info.addedLines) {
+      const reportLine = (ruleId, message, detail, severity) =>
+        report(ruleId, message, detail, file, number, severity);
       const trimmed = line.trim();
       const isCommentLine =
         trimmed.startsWith('//') ||
@@ -427,22 +489,24 @@ export function runGuardrailsCheck(cwd, options = {}) {
 
       // 3a-0. 通用 Git 冲突标记与调试断点残留检查
       if (/^(?:<<<<<<<|=======|>>>>>>>)(?:\s|$)/.test(line)) {
-        errors.push(`[合并冲突残留] ${file} 存在未解决的 Git 冲突标记: ${trimmed.slice(0, 60)}`);
+        reportLine('git.conflict-marker', '请解决冲突并移除合并标记。',
+          `[合并冲突残留] ${file} 存在未解决的 Git 冲突标记: ${redactSecrets(trimmed).slice(0, 60)}`
+        );
       }
       if (
         (ext === '.ts' || ext === '.tsx' || ext === '.js' || ext === '.jsx' || ext === '.vue') &&
         /^\s*debugger\s*;?\s*(?:\/\/.*)?$/.test(line)
       ) {
-        errors.push(`[调试残留拦截] ${file} 严禁提交前端 debugger 断点`);
+        reportLine('code.debugger', '请移除前端调试断点。', `[调试残留拦截] ${file} 严禁提交前端 debugger 断点`);
       }
       if (ext === '.py' && /\b(?:breakpoint\s*\(\s*\)|pdb\.set_trace\s*\(\s*\))/.test(line)) {
-        errors.push(`[调试残留拦截] ${file} 严禁提交 Python 调试断点`);
+        reportLine('code.debugger', '请移除 Python 调试断点。', `[调试残留拦截] ${file} 严禁提交 Python 调试断点`);
       }
 
       // 3a. 脱敏密钥扫描 + 提示词注入防御 + 通用禁用正则（严禁回显明文密钥）
       const secretFindings = scanSecretsInText(line, { relPath: file });
       for (const sf of secretFindings) {
-        errors.push(
+        reportLine('secret.detected', '疑似明文凭据，请改用安全的凭据管理方式。',
           `[密钥防泄漏] ${file} 检测到疑似明文 ${sf.ruleName} (${sf.matchPreview}): ${sf.redactedLine}`
         );
       }
@@ -454,16 +518,16 @@ export function runGuardrailsCheck(cwd, options = {}) {
         !file.startsWith('test/') &&
         PROMPT_INJECTION_REGEX.test(line)
       ) {
-        errors.push(
-          `[疑似审查提示词注入拦截] ${file} 新增内容包含疑似诱导 AI 审查官跳过规则的指令文本: ${redactSecrets(trimmed.slice(0, 90))}`
+        reportLine('review.prompt-injection', '请移除可能干扰审查的指令。',
+          `[疑似审查提示词注入拦截] ${file} 新增内容包含疑似诱导 AI 审查官跳过规则的指令文本: ${redactSecrets(trimmed).slice(0, 90)}`
         );
       }
 
       if (secretFindings.length === 0) {
         for (const rx of compiledPatterns) {
           if (rx.test(line)) {
-            errors.push(
-              `[红线代码模式拦截] ${file} 新增行命中禁止模式 ${rx}: ${redactSecrets(trimmed.slice(0, 100))}`
+            reportLine('code.forbidden-pattern', '新增内容命中禁止模式，请检查项目规则。',
+              `[红线代码模式拦截] ${file} 新增行命中禁止模式 ${rx}: ${redactSecrets(trimmed).slice(0, 100)}`
             );
           }
         }
@@ -476,25 +540,33 @@ export function runGuardrailsCheck(cwd, options = {}) {
         ) &&
         !/(?:reason:|原因:)/i.test(line)
       ) {
-        errors.push(`[防 Linter 作弊] ${file} 新增豁免注释但未附带 "reason:" / "原因:" 说明: ${trimmed.slice(0, 100)}`);
+        reportLine('lint.missing-reason', '请给静态检查豁免补充原因。',
+          `[防 Linter 作弊] ${file} 新增豁免注释但未附带 "reason:" / "原因:" 说明: ${redactSecrets(trimmed).slice(0, 100)}`
+        );
       }
 
       // 3c. 后端专属红线（SQL 四禁、Go 显式重锁、明文云存储、个人 replace 路径）
       if (enableBackend) {
         if (ext === '.sql') {
           if (config.sql?.forbidTriggers && /\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:CONSTRAINT\s+)?(?:EVENT\s+)?TRIGGER\b/i.test(line)) {
-            errors.push(`[SQL 四禁 - 禁止触发器] ${file} 严禁新增数据库触发器: ${trimmed}`);
+            reportLine('sql.trigger', '禁止新增数据库触发器。', `[SQL 四禁 - 禁止触发器] ${file} 严禁新增数据库触发器: ${redactSecrets(trimmed)}`);
           }
           if (config.sql?.forbidFunctions && /\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE)\b/i.test(line)) {
-            errors.push(`[SQL 四禁 - 禁止存储过程/函数] ${file} 严禁新增服务端 SQL 函数/存储过程: ${trimmed}`);
+            reportLine('sql.routine', '禁止新增数据库函数或存储过程。',
+              `[SQL 四禁 - 禁止存储过程/函数] ${file} 严禁新增服务端 SQL 函数/存储过程: ${redactSecrets(trimmed)}`
+            );
           }
           if (config.sql?.forbidTableLocks && /\bLOCK\s+TABLE\b/i.test(line)) {
-            errors.push(`[SQL 四禁 - 禁止 LOCK TABLE] ${file} 严禁使用表级重锁: ${trimmed}`);
+            reportLine('sql.table-lock', '禁止使用显式表锁。',
+              `[SQL 四禁 - 禁止 LOCK TABLE] ${file} 严禁使用表级重锁: ${redactSecrets(trimmed)}`
+            );
           }
           if (Array.isArray(config.sql?.highConcurrencyTablesForbidFk) && /\bREFERENCES\b/i.test(line)) {
             for (const tbl of config.sql.highConcurrencyTablesForbidFk) {
               if (new RegExp(`\\b${tbl}\\b`, 'i').test(line)) {
-                errors.push(`[SQL 四禁 - 高频表禁外键] ${file} 禁止对高频表 ${tbl} 新增外键引用: ${trimmed}`);
+                reportLine('sql.foreign-key', '禁止对高频表新增外键引用。',
+                  `[SQL 四禁 - 高频表禁外键] ${file} 禁止对高频表 ${tbl} 新增外键引用: ${redactSecrets(trimmed)}`
+                );
               }
             }
           }
@@ -505,26 +577,32 @@ export function runGuardrailsCheck(cwd, options = {}) {
             config.backend?.forbidExplicitRowLocks !== false &&
             (/\bclause\.Locking\b/.test(line) || (/\bFOR\s+(?:UPDATE|SHARE)\b/i.test(line) && !/\bSKIP\s+LOCKED\b/i.test(line)))
           ) {
-            errors.push(`[Go 显式重锁拦截] ${file} 禁止新增常规显式 FOR UPDATE/SHARE 行锁: ${trimmed.slice(0, 100)}`);
+            reportLine('go.row-lock', '请移除显式行锁。',
+              `[Go 显式重锁拦截] ${file} 禁止新增常规显式 FOR UPDATE/SHARE 行锁: ${redactSecrets(trimmed).slice(0, 100)}`
+            );
           }
           if (
             config.backend?.forbidPlainHttpStorage !== false &&
             /http:\/\/[^\s'"]*(?:aliyuncs\.com|myqcloud\.com|amazonaws\.com)/i.test(line)
           ) {
-            errors.push(`[明文传输禁止] ${file} 禁止使用明文 http:// 云存储端点: ${trimmed.slice(0, 100)}`);
+            reportLine('go.insecure-storage', '云存储端点请使用 HTTPS。',
+              `[明文传输禁止] ${file} 禁止使用明文 http:// 云存储端点: ${redactSecrets(trimmed).slice(0, 100)}`
+            );
           }
         }
 
         if (base === 'go.mod' && /\breplace\b.*=>\s*(?:\/Users\/|\/home\/|[A-Za-z]:[\\/])/.test(line)) {
-          errors.push(`[禁止个人绝对路径] go.mod replace 禁止写成本机绝对路径: ${trimmed}`);
+          reportLine('go.absolute-replace', '请移除 go.mod 中的本机绝对路径。',
+            `[禁止个人绝对路径] go.mod replace 禁止写成本机绝对路径: ${redactSecrets(trimmed)}`
+          );
         }
       }
 
       // 3e. 未授权新增依赖告警/拦截
       if (checkAddedDependencyLine(file, line)) {
-        const msg = `[依赖变更提醒] ${file} 新增外部依赖项，请确认已获用户审批并过四查: ${trimmed.slice(0, 90)}`;
-        if (config.strictDependencyGate) errors.push(msg);
-        else warnings.push(msg);
+        const msg = `[依赖变更提醒] ${file} 新增外部依赖项，请确认已获用户审批并过四查: ${redactSecrets(trimmed).slice(0, 90)}`;
+        reportLine('dependency.added', '请确认新增依赖已经过审核。', msg,
+          config.strictDependencyGate ? 'error' : 'warning');
       }
 
       // 3f. 前端专属红线（裸 any / 组件裸请求 / 全局 body 监听 / XSS / display: none）
@@ -540,8 +618,8 @@ export function runGuardrailsCheck(cwd, options = {}) {
           /(?::\s*any\b|\bas\s+any\b|<\s*any\s*>|,\s*any\b)/.test(line) &&
           !/(?:reason:|原因:)/i.test(line)
         ) {
-          errors.push(
-            `[前端类型红线 - 禁裸 any] ${file} 业务代码禁止新增无边界 any，请定义精确接口或使用 unknown 窄化: ${trimmed.slice(0, 90)}`
+          reportLine('frontend.explicit-any', '请使用明确类型或将 unknown 窄化。',
+            `[前端类型红线 - 禁裸 any] ${file} 业务代码禁止新增无边界 any，请定义精确接口或使用 unknown 窄化: ${redactSecrets(trimmed).slice(0, 90)}`
           );
         }
 
@@ -550,7 +628,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
           isUiComponentOrPage &&
           /(?:^|[^.\w$])(?:window\.)?fetch\s*\(|\baxios(?:\.(?:get|post|put|delete|patch|request))?\s*\(/.test(line)
         ) {
-          errors.push(
+          reportLine('frontend.direct-request', '请将组件内的网络请求移到统一请求层。',
             `[前端分层红线 - 禁组件裸请求] ${file} 页面/展示组件严禁直接裸调 fetch/axios，必须收敛至统一 services/api 请求层`
           );
         }
@@ -559,17 +637,21 @@ export function runGuardrailsCheck(cwd, options = {}) {
           config.frontend?.forbidBodyMutationObserver &&
           /\.observe\s*\(\s*document\.(?:body|documentElement)\b/.test(line)
         ) {
-          errors.push(
+          reportLine('frontend.global-observer', '请限制观察范围，避免监听整个页面。',
             `[前端作用域红线] ${file} 严禁向 document.body/documentElement 挂载全局 Observer 污染全站`
           );
         }
 
         if (config.frontend?.warnDangerousHtml && /\bdangerouslySetInnerHTML\b|\bv-html\s*=/.test(line)) {
-          warnings.push(`[前端 XSS 风险核查] ${file} 使用了原始 HTML 注入，请确认已完成白名单消毒: ${trimmed.slice(0, 90)}`);
+          reportLine('frontend.raw-html', '请确认原始 HTML 已经过滤。',
+            `[前端 XSS 风险核查] ${file} 使用了原始 HTML 注入，请确认已完成白名单消毒: ${redactSecrets(trimmed).slice(0, 90)}`, 'warning'
+          );
         }
 
         if (config.frontend?.warnInlineDisplayNone !== false && /display\s*:\s*['"]none['"]/.test(line)) {
-          warnings.push(`[疑似假删除死代码] ${file} 出现内联 display: 'none'，请确认非隐藏废弃组件: ${trimmed.slice(0, 90)}`);
+          reportLine('frontend.hidden-element', '请确认隐藏元素仍有保留必要。',
+            `[疑似假删除死代码] ${file} 出现内联 display: 'none'，请确认非隐藏废弃组件: ${redactSecrets(trimmed).slice(0, 90)}`, 'warning'
+          );
         }
       }
 
@@ -582,8 +664,10 @@ export function runGuardrailsCheck(cwd, options = {}) {
           if (!isFileMatchingLearnedDomain(file, rule.domain, rule.paths)) continue;
           try {
             if (new RegExp(rule.pattern).test(line)) {
-              errors.push(
-                `[自进化沉淀拦截 ${rule.id}] ${file} 命中沉淀红线「${rule.title}」(${rule.reason}): ${trimmed.slice(0, 90)}`
+              const hint = typeof rule.id === 'string' && /^L-[0-9a-f]{8}$/.test(rule.id)
+                ? ` 请用 aegis learn show ${rule.id} 查看详情。` : '';
+              reportLine('code.learned-pattern', '新增内容命中已记录的项目或全局规则。' + hint,
+                `[自进化沉淀拦截 ${rule.id}] ${file} 命中沉淀红线「${rule.title}」(${rule.reason}): ${redactSecrets(trimmed).slice(0, 90)}`
               );
             }
           } catch {
@@ -598,8 +682,8 @@ export function runGuardrailsCheck(cwd, options = {}) {
   for (const pair of config.pairedSync || []) {
     if (changedFiles.includes(pair.whenModified) && !changedFiles.includes(pair.requireNoticeOrUpdated)) {
       const msg = `[契约未同步] 修改了 ${pair.whenModified}，但未同步更新 ${pair.requireNoticeOrUpdated}`;
-      if (pair.strict) errors.push(msg);
-      else warnings.push(msg);
+      report('contract.paired-sync', '请同步更新配对文件。', msg, pair.whenModified, null,
+        pair.strict ? 'error' : 'warning');
     }
   }
 
@@ -607,7 +691,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
   if (strictStamp || config.requireReviewStamp) {
     const stampCheck = verifyReviewStamp(repoRoot, { staged: useStaged });
     if (!stampCheck.valid) {
-      errors.push(`[未通过独立审查印章校验] ${stampCheck.reason}`);
+      report('review.stamp', '请对当前变更重新审查并签发印章。', `[未通过独立审查印章校验] ${stampCheck.reason}`);
     } else {
       infos.push(`审查印章有效 (reviewer=${stampCheck.stamp.reviewer}, hash=${stampCheck.stamp.diffHash.slice(0, 12)})`);
     }
@@ -617,7 +701,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
   if (requireTest || config.requireVerifiedTest) {
     const testCheck = checkTaskVerification(repoRoot, { staged: useStaged });
     if (!testCheck.valid) {
-      errors.push(`[未通过真实验收凭据校验] ${testCheck.reason}`);
+      report('task.verification', '请重新运行测试并记录当前变更的验证结果。', `[未通过真实验收凭据校验] ${testCheck.reason}`);
     } else {
       infos.push(`实测凭据有效 (cmd="${testCheck.proof.command}")`);
     }
@@ -625,32 +709,11 @@ export function runGuardrailsCheck(cwd, options = {}) {
 
   // 6. 可选开源离线 CLI 调度（全部套进 runOfflineSync 物理断网笼子）
   if (runExternalCli) {
-    runOptionalOfflineScanners(repoRoot, changedFiles, useStaged, errors, infos);
+    runOptionalOfflineScanners(repoRoot, changedFiles, useStaged, report, infos);
   }
 
   // 7. 存量历史债务基线过滤 (.aegis/baseline.json)：豁免已知旧债，绝不放行单次净增超过上限的新增增肥
-  const baselineSet = loadBaselineSet(repoRoot);
-  let filteredErrors = errors;
-  if (baselineSet.size > 0 && errors.length > 0) {
-    let suppressed = 0;
-    filteredErrors = errors.filter((errMsg) => {
-      const fp = computeViolationFingerprint(errMsg);
-      if (fp.category === '巨石文件防增肥') {
-        return true;
-      }
-      if (baselineSet.has(fp.id)) {
-        suppressed++;
-        return false;
-      }
-      return true;
-    });
-    if (suppressed > 0) {
-      infos.push(`已按 .aegis/baseline.json 豁免 ${suppressed} 项历史存量债务（零新增违规）`);
-    }
-  }
-
-  const ok = filteredErrors.length === 0 && (!strictWarnings || warnings.length === 0);
-  return { ok, errors: filteredErrors, warnings, infos, changedFiles };
+  return finish(changedFiles, commitRange, loadBaselineSet(repoRoot));
 }
 
 function execFileSyncSafeGitCheck(cwd) {
@@ -662,12 +725,14 @@ function execFileSyncSafeGitCheck(cwd) {
   }
 }
 
-function runOptionalOfflineScanners(cwd, changedFiles, useStaged, errors, infos) {
+function runOptionalOfflineScanners(cwd, changedFiles, useStaged, report, infos) {
   if (useStaged) {
     if (whichSync('gitleaks')) {
       const res = runOfflineSync('gitleaks', ['protect', '--staged', '--redact', '--no-banner'], { cwd });
       if (res.status !== 0) {
-        errors.push(`[gitleaks 密钥拦截]\n${(res.stdout + '\n' + res.stderr).trim()}`);
+        report('external.gitleaks', 'gitleaks 扫描未通过。',
+          `[gitleaks 密钥拦截]\n${(res.stdout + '\n' + res.stderr).trim()}`
+        );
       } else {
         infos.push(`gitleaks 离线密钥扫描通过 (${res.sandboxed ? 'kernel-offline' : 'env-offline'})`);
       }
@@ -682,7 +747,9 @@ function runOptionalOfflineScanners(cwd, changedFiles, useStaged, errors, infos)
   if (sgBin && hasAstConfig && codeFiles.length > 0) {
     const res = runOfflineSync(sgBin, ['scan', ...codeFiles], { cwd });
     if (res.status !== 0) {
-      errors.push(`[ast-grep AST 规则拦截]\n${(res.stdout + '\n' + res.stderr).trim()}`);
+      report('external.ast-grep', 'ast-grep 规则检查未通过。',
+        `[ast-grep AST 规则拦截]\n${(res.stdout + '\n' + res.stderr).trim()}`, codeFiles.length === 1 ? codeFiles[0] : null
+      );
     } else {
       infos.push(`ast-grep 离线扫描 ${codeFiles.length} 个文件通过`);
     }
@@ -692,7 +759,9 @@ function runOptionalOfflineScanners(cwd, changedFiles, useStaged, errors, infos)
   if (sqlFiles.length > 0 && whichSync('squawk')) {
     const res = runOfflineSync('squawk', sqlFiles, { cwd });
     if (res.status !== 0) {
-      errors.push(`[squawk SQL 锁表检查拦截]\n${(res.stdout + '\n' + res.stderr).trim()}`);
+      report('external.squawk', 'squawk SQL 检查未通过。',
+        `[squawk SQL 锁表检查拦截]\n${(res.stdout + '\n' + res.stderr).trim()}`, sqlFiles.length === 1 ? sqlFiles[0] : null
+      );
     } else {
       infos.push(`squawk 离线检查 ${sqlFiles.length} 个 SQL 文件通过`);
     }
@@ -702,7 +771,9 @@ function runOptionalOfflineScanners(cwd, changedFiles, useStaged, errors, infos)
   if (pyFiles.length > 0 && whichSync('ruff')) {
     const res = runOfflineSync('ruff', ['check', ...pyFiles], { cwd });
     if (res.status !== 0) {
-      errors.push(`[ruff Python 检查拦截]\n${(res.stdout + '\n' + res.stderr).trim()}`);
+      report('external.ruff', 'Ruff Python 检查未通过。',
+        `[ruff Python 检查拦截]\n${(res.stdout + '\n' + res.stderr).trim()}`, pyFiles.length === 1 ? pyFiles[0] : null
+      );
     } else {
       infos.push(`ruff 离线检查 ${pyFiles.length} 个 Python 文件通过`);
     }

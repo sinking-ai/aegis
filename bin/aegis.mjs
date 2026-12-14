@@ -71,7 +71,7 @@ function printHelp() {
   console.log(`aegis (aegis) — 零依赖本地离线工程护栏与跨 Agent 审查套件
 
 用法:
-  aegis check [--staged | --all | --base <ref>] [--strict-warnings] [--strict-stamp] [--require-test] [--no-external] [--cwd <dir>] [--home <dir>]
+  aegis check [--staged | --all | --base <ref>] [--json | --format text|json|github] [--strict-warnings] [--strict-stamp] [--require-test] [--no-external] [--cwd <dir>] [--home <dir>]
     --base  检查与指定分支或提交的共同祖先到 HEAD 的已提交变更，适用于 PR 检查
   aegis check-commit [--file <msg-file> | --message <text>] [--cwd <dir>]
   aegis task lock --allow <p1,p2,...> [--forbid <p1,p2,...>] [--name <title>] [--type <feat|fix|refactor>] [--cwd <dir>]
@@ -198,28 +198,16 @@ async function main() {
   }
 
   if (cmd === 'check') {
-    if (flags.base !== undefined && (flags.staged || flags.all)) {
-      console.error('--base 不能与 --staged 或 --all 同时使用。');
-      process.exitCode = 2;
-      return;
-    }
-    const res = runGuardrailsCheck(cwd, {
+    const mode = flags.base !== undefined ? 'base' : flags.all ? 'all' : 'staged';
+    runDiagnosticCommand(flags, mode, () => runGuardrailsCheck(cwd, {
       base: flags.base,
-      staged: flags.base === undefined && !flags.all,
+      staged: mode === 'staged',
       strictWarnings: Boolean(flags['strict-warnings']),
       strictStamp: Boolean(flags['strict-stamp']),
       requireTest: Boolean(flags['require-test']),
       runExternalCli: !flags['no-external'],
       homeDir,
-    });
-    for (const info of res.infos) console.log(`[INFO] ${info}`);
-    for (const warn of res.warnings) console.warn(`[WARN] ${warn}`);
-    for (const err of res.errors) console.error(`[FAIL] ${err}`);
-    if (!res.ok) {
-      process.exitCode = 1;
-    } else {
-      console.log(`[PASS] aegis 门禁检查通过 (检查文件数: ${res.changedFiles.length})`);
-    }
+    }));
     return;
   }
 

@@ -19,7 +19,7 @@ jobs:
         with:
           node-version: 22
       - name: Check committed changes
-        run: node ./bin/aegis.mjs check --base "${{ github.event.pull_request.base.sha || github.event.before }}" --no-external
+        run: node ./bin/aegis.mjs check --base "${{ github.event.pull_request.base.sha || github.event.before }}" --no-external --format github
 
   test:
     strategy:

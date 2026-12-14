@@ -1,10 +1,9 @@
-import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { classifyArchLayer, detectCircularDependencies, scanArchitectureContent } from './arch-guard.mjs';
 import { loadGuardrailsConfig } from './config.mjs';
-import { resolveRepoRoot } from './git-utils.mjs';
+import { gitExec, resolveRepoRoot } from './git-utils.mjs';
 
 export function getBaselinePath(cwd) {
   return path.join(resolveRepoRoot(cwd), '.aegis', 'baseline.json');
@@ -26,15 +25,7 @@ export function computeViolationFingerprint(errorMsg) {
 function listTrackedFiles(cwd) {
   const repoRoot = resolveRepoRoot(cwd);
   try {
-    const out = execFileSync('git', ['ls-files'], {
-      cwd: repoRoot,
-      encoding: 'utf8',
-      maxBuffer: 20 * 1024 * 1024,
-    });
-    return out
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    return gitExec(repoRoot, ['ls-files', '-z']).split('\0').filter(Boolean);
   } catch {
     return [];
   }

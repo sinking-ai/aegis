@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { computeDiffHash, gitExec, hasHeadCommit, resolveGitDir } from './git-utils.mjs';
+import { computeDiffHash, gitExec, hasHeadCommit, localDiffArgs, resolveGitDir } from './git-utils.mjs';
 import { redactSecrets } from './secret-guard.mjs';
 import { checkTaskVerification, getTaskScope } from './task-scope.mjs';
 
@@ -71,8 +71,7 @@ export function verifyReviewStamp(cwd, options = {}) {
 
 export function buildReviewPacket(cwd, options = {}) {
   const { staged = false } = options;
-  const useStaged = staged || !hasHeadCommit(cwd);
-  const diffArgs = useStaged ? ['diff', '--cached'] : ['diff', 'HEAD'];
+  const diffArgs = ['diff', ...localDiffArgs(cwd, staged)];
 
   const statusOut = gitExec(cwd, ['status', '--short']).trim();
   const statOut = gitExec(cwd, [...diffArgs, '--stat']).trim();
@@ -114,7 +113,7 @@ export function buildReviewPacket(cwd, options = {}) {
   const scopeSummary = activeScope
     ? `- **当前任务范围锁** (\`${activeScope.name}\`, source=\`${activeScope.source}\`): 仅允许 \`${activeScope.allowedPaths.join('`, `')}\``
     : '- **当前任务范围锁**: 未激活（使用仓库静态边界）';
-  const verifyCheck = checkTaskVerification(cwd, { staged: useStaged });
+  const verifyCheck = checkTaskVerification(cwd, { staged });
   const verifySummary = verifyCheck.valid
     ? `- **实测通过凭据**: ✅ 已绑定当前 Diff (\`${verifyCheck.proof.command}\`, ${verifyCheck.proof.verifiedAt})`
     : `- **实测通过凭据**: ⚠️ 未绑定/已失效 (${verifyCheck.reason})`;

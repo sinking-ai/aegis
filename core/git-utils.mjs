@@ -51,11 +51,8 @@ export function gitExec(cwd, args) {
 
 export function listUntrackedFiles(cwd) {
   try {
-    const out = gitExec(cwd, ['ls-files', '--others', '--exclude-standard']);
-    return out
-      .split('\n')
-      .map((line) => line.trim().replace(/\\/g, '/'))
-      .filter(Boolean);
+    const out = gitExec(cwd, ['ls-files', '--others', '--exclude-standard', '-z']);
+    return out.split('\0').filter(Boolean);
   } catch {
     return [];
   }
@@ -79,14 +76,16 @@ export function hasHeadCommit(cwd) {
   }
 }
 
+// Before the first commit, compare the working tree against the empty tree.
+// An empty stdin computes its ID for this repository's hash format without writing it.
+export function localDiffArgs(cwd, staged) {
+  if (staged) return ['--cached'];
+  return [hasHeadCommit(cwd) ? 'HEAD' : gitExec(cwd, ['hash-object', '-t', 'tree', '--stdin']).trim()];
+}
+
 export function computeDiffHash(cwd, { staged = true } = {}) {
   const status = gitExec(cwd, ['status', '--porcelain']);
-  let diff = '';
-  if (staged || !hasHeadCommit(cwd)) {
-    diff = gitExec(cwd, ['diff', '--cached', '--no-color']);
-  } else {
-    diff = gitExec(cwd, ['diff', 'HEAD', '--no-color']);
-  }
+  const diff = gitExec(cwd, ['diff', ...localDiffArgs(cwd, staged), '--no-color', '--']);
 
   const relevantStatus = staged
     ? status

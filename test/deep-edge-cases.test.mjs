@@ -58,6 +58,14 @@ test('check --base: 只检查分叉点到 HEAD 的已提交改动，文件状态
   assert.equal(result.ok, false);
   assert.match(result.errors.join('\n'), /冻结目录禁止修改/);
   assert.match(result.errors.join('\n'), /禁裸 any/);
+  assert.deepEqual(result.range, {
+    from: git('rev-parse', 'base-ref~1').toString().trim(),
+    to: git('rev-parse', 'HEAD').toString().trim(),
+  });
+  assert.deepEqual(result.diagnostics.map(({ ruleId, file, line }) => [ruleId, file, line]), [
+    ['path.frozen', 'legacy/note.md', null],
+    ['frontend.explicit-any', 'main.ts', 2],
+  ]);
 
   const cli = fileURLToPath(new URL('../bin/aegis.mjs', import.meta.url));
   const check = (...args) => spawnSync(
@@ -106,9 +114,73 @@ test('check --base: 基准缺失、模式冲突、无共同历史和未提交的
   const conflicting = runGuardrailsCheck(repo, { base: 'HEAD', staged: true, homeDir: repo });
   assert.equal(conflicting.ok, false);
   assert.match(conflicting.errors[0], /--base/);
+  assert.equal(conflicting.diagnostics[0].ruleId, 'git.base');
+  assert.equal(conflicting.range, undefined);
   fs.writeFileSync(path.join(repo, 'pending.ts'), 'export const pending = true;\n');
   git('add', 'pending.ts');
   assert.match(check('HEAD').stderr, /未提交/);
+});
+
+test('check diagnostics: 部分暂存、重复新增行、删除、未跟踪文件与敏感片段', (t) => {
+  const repo = makeTmpDir('aegis-diagnostics-');
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  initGitRepo(repo);
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  const options = { homeDir: repo, runExternalCli: false };
+  const file = path.join(repo, 'app.ts');
+  const removed = path.join(repo, 'removed.ts');
+  const unchanged = Array.from({ length: 10 }, (_, i) => '// anchor ' + i);
+  fs.writeFileSync(file, ['oldLine();', 'oldLine();', ...unchanged, 'oldTail();'].join('\n'));
+  fs.writeFileSync(removed, 'debugger;\n');
+  git('add', '.');
+  git('commit', '-m', 'seed');
+  fs.unlinkSync(removed);
+  const token = 'sk-proj-' + 'a'.repeat(24);
+  const staged = [
+    '++ counter;', 'debugger;', ...unchanged, 'debugger;',
+    'const sensitiveName: any = "' + token + '";',
+    'const style = {display: "none"};',
+  ].join('\n');
+  fs.writeFileSync(file, staged);
+  git('add', '-A');
+  fs.writeFileSync(file, '// unstaged only\n' + staged);
+  fs.writeFileSync(path.join(repo, 'new.ts'), '// new\n\ndebugger;\n');
+
+  const res = runGuardrailsCheck(repo, options);
+  assert.equal(res.range, undefined);
+  assert.deepEqual(res.diagnostics.map(({ ruleId, severity, file, line }) => [ruleId, severity, file, line]), [
+    ['code.debugger', 'error', 'app.ts', 2],
+    ['code.debugger', 'error', 'app.ts', 13],
+    ['secret.detected', 'error', 'app.ts', 14],
+    ['frontend.explicit-any', 'error', 'app.ts', 14],
+    ['frontend.hidden-element', 'warning', 'app.ts', 15],
+  ]);
+  assert.equal(res.errors.length, 4);
+  assert.equal(res.warnings.length, 1);
+  assert.doesNotMatch(JSON.stringify(res.diagnostics), /sensitiveName|sk-proj-|const style/);
+  assert.ok(!res.errors.join('\n').includes(token));
+  const all = runGuardrailsCheck(repo, { ...options, staged: false });
+  assert.deepEqual(all.diagnostics.filter((d) => d.ruleId === 'code.debugger').map((d) => [d.file, d.line]), [
+    ['app.ts', 3], ['app.ts', 14], ['new.ts', 3],
+  ]);
+});
+
+test('check diagnostics: 基线豁免同步移除对应诊断，保留新增错误与告警', (t) => {
+  const repo = makeTmpDir('aegis-diagnostics-baseline-');
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  initGitRepo(repo);
+  fs.mkdirSync(path.join(repo, 'domain'));
+  fs.writeFileSync(path.join(repo, 'domain/order.ts'), "import axios from 'axios';\ndebugger;\nconst css = { display: 'none' };\n");
+  execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' });
+  const check = () => runGuardrailsCheck(repo, { homeDir: repo, runExternalCli: false });
+  const before = check();
+  assert.equal(before.diagnostics[0].file, 'domain/order.ts');
+  assert.equal(before.errors.length, 2);
+  assert.equal(saveBaseline(repo).count, 1);
+  const after = check();
+  assert.deepEqual(after.errors, before.errors.slice(1));
+  assert.deepEqual(after.warnings, before.warnings);
+  assert.deepEqual(after.diagnostics, before.diagnostics.slice(1));
 });
 
 test('deep-edge A (基线天花板 + PreToolUse 老项目解死锁 + forbidCodePatterns 写前拦截)', () => {
