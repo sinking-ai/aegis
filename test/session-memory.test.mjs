@@ -112,6 +112,63 @@ test('session-memory A (跨窗口防失忆): handoff 进度胶囊 + SessionStart
   }
 });
 
+test('shared handoff: 仅有 HANDOFF.md 时恢复原分支、交接内容及下一步，优先使用本地 JSON', (t) => {
+  const homeDir = makeTmpDir('aegis-sm-shared-');
+  t.after(() => fs.rmSync(homeDir, { recursive: true, force: true }));
+  const repo = path.join(homeDir, 'repo');
+  fs.mkdirSync(repo);
+  initGitRepo(repo);
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  git('commit', '--allow-empty', '-m', 'chore(init): seed repo');
+  git('checkout', '-b', 'feature/refund');
+  fs.writeFileSync(path.join(repo, 'draft.txt'), 'draft');
+  const { mdPath, handoff } = saveHandoff(repo, {
+    summary: '退款校验已完成\n等待联调',
+    done: ['校验金额', '补充单测'],
+    next: ['运行集成测试', '同步接口文档'],
+    notes: '留意时区\n核对退款窗口',
+    shared: true,
+  });
+  saveHandoff(repo, { summary: '本地新进度' });
+  assert.equal(loadHandoff(repo).summary, '本地新进度');
+
+  clearHandoff(repo);
+  git('checkout', '-b', 'review/refund');
+  const markdown = fs.readFileSync(mdPath, 'utf8').replace(/\r?\n/g, '\r\n');
+  fs.writeFileSync(mdPath, markdown);
+  const restored = loadHandoff(repo);
+  assert.equal(restored.source, 'shared-md');
+  for (const key of ['summary', 'done', 'next', 'notes', 'branch']) {
+    assert.deepEqual(restored[key], handoff[key], key);
+  }
+
+  const { injectText } = evaluateSessionStartHook({ cwd: repo }, { homeDir });
+  assert.match(injectText, /原分支:feature\/refund->当前:review\/refund/);
+  assert.match(injectText, /Next: 运行集成测试 -> 同步接口文档/);
+  assert.doesNotMatch(injectText, /draft\.txt|Verify Proof/);
+  assert.ok(Buffer.byteLength(injectText) <= 1500);
+
+  const { jsonPath } = saveHandoff(repo, { next: '重跑集成测试', shared: true });
+  fs.writeFileSync(jsonPath, '{');
+  const partial = loadHandoff(repo);
+  assert.equal(partial.summary, '');
+  assert.deepEqual(partial.next, ['重跑集成测试']);
+  assert.deepEqual(partial.done, []);
+  assert.equal(partial.notes, '');
+});
+
+test('shared handoff: 手写交接单保留四行摘要回退，并对原文和摘要脱敏', (t) => {
+  const repo = makeTmpDir('aegis-sm-manual-');
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(repo, '.aegis'));
+  const secret = ['ghp', 'A'.repeat(36)].join('_');
+  fs.writeFileSync(path.join(repo, '.aegis', 'HANDOFF.md'), `# 交接\n已完成\n\n待联调\n备注\n${secret}\n第五行`);
+  const restored = loadHandoff(repo);
+  assert.equal(restored.summary, '已完成 | 待联调 | 备注 | ghp_****[REDACTED]');
+  assert.equal(restored.rawMarkdown.includes(secret), false);
+  assert.deepEqual(restored.next, []);
+});
+
 test('session-memory B (历史对话脉冲唤醒与零干扰): 历史老窗口首次唤醒、Turn1 零重复、12轮脉冲与压缩重锚', () => {
   const fakeHome = makeTmpDir('aegis-sm-b-home-');
   const repo = makeTmpDir('aegis-sm-b-repo-');

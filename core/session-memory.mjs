@@ -12,6 +12,7 @@ import { runGuardrailsCheck } from './verify-guardrails.mjs';
 
 const MAX_SESSION_FILES = 64;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const HANDOFF_TITLE = '# Aegis Cross-Window Handoff Capsule';
 
 export function truncateUtf8(text, maxBytes = 1500) {
   const input = String(text || '');
@@ -113,7 +114,7 @@ export function getHandoffPaths(cwd) {
 
 export function formatHandoffMarkdown(handoff) {
   if (!handoff) return '';
-  const lines = ['# Aegis Cross-Window Handoff Capsule', ''];
+  const lines = [HANDOFF_TITLE, ''];
   if (handoff.updatedAt) lines.push(`- **Updated**: ${handoff.updatedAt}`);
   if (handoff.branch) lines.push(`- **Branch**: \`${handoff.branch}\``);
   if (handoff.headCommit) lines.push(`- **HEAD**: \`${handoff.headCommit}\``);
@@ -196,6 +197,36 @@ export function saveHandoff(cwd, options = {}) {
   };
 }
 
+function parseSharedHandoff(raw) {
+  const text = raw.replace(/\r\n/g, '\n');
+  if (!text.startsWith(`${HANDOFF_TITLE}\n`)) {
+    const summary = text
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith('#'))
+      .slice(0, 4)
+      .join(' | ');
+    return { branch: '', summary, done: [], next: [], notes: '' };
+  }
+
+  // Only the sections emitted by formatHandoffMarkdown delimit handoff fields.
+  const [header, ...blocks] = text.split(/^## (?=(?:Summary|Done|Next|Notes & Pitfalls|Dirty Snapshot)$)/m);
+  const sections = new Map();
+  for (const block of blocks) {
+    const [name, ...body] = block.split('\n');
+    sections.set(name, body.join('\n').trim());
+  }
+  const items = (name, marker) =>
+    (sections.get(name) || '').split(marker).map((item) => item.trim()).filter(Boolean);
+  return {
+    branch: header.match(/^- \*\*Branch\*\*: `(.+)`$/m)?.[1] || '',
+    summary: sections.get('Summary') || '',
+    done: items('Done', /^- /m),
+    next: items('Next', /^\d+\. /m),
+    notes: sections.get('Notes & Pitfalls') || '',
+  };
+}
+
 export function loadHandoff(cwd) {
   const { localJsonPath, sharedMdPath } = getHandoffPaths(cwd);
   if (fs.existsSync(localJsonPath)) {
@@ -211,18 +242,10 @@ export function loadHandoff(cwd) {
       const raw = redactSecrets(fs.readFileSync(sharedMdPath, 'utf8').trim());
       if (!raw) return null;
       const stat = fs.statSync(sharedMdPath);
-      const compactLines = raw
-        .split('\n')
-        .map((l) => l.trim())
-        .filter((l) => l && !l.startsWith('#'));
       return {
         version: 1,
         updatedAt: stat.mtime.toISOString(),
-        branch: '',
-        summary: compactLines.slice(0, 4).join(' | '),
-        done: [],
-        next: [],
-        notes: '',
+        ...parseSharedHandoff(raw),
         rawMarkdown: raw,
         source: 'shared-md',
       };
