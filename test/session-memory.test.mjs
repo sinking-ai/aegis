@@ -230,6 +230,78 @@ test('learn show: 长交接和长经验仍保留多个经验 ID、下一步及�
   }
 });
 
+test('learn 写入: 项目配置解析失败时 CLI 退出且不创建经验库，修复后保留原配置', (t) => {
+  const homeDir = makeTmpDir('aegis-sm-config-');
+  t.after(() => fs.rmSync(homeDir, { recursive: true, force: true }));
+  const cwd = path.join(homeDir, 'repo');
+  fs.mkdirSync(cwd);
+  const config = path.join(cwd, '.guardrails.json');
+  const agents = path.join(cwd, 'AGENTS.md');
+  const original = '{"projectScope":"frontend","frozenPaths":["privateText/"],}';
+  fs.writeFileSync(config, original);
+  fs.writeFileSync(agents, '项目约定\n');
+  const cli = fileURLToPath(new URL('../bin/aegis.mjs', import.meta.url));
+  const add = () => execFileSync(process.execPath, [
+    cli, 'learn', 'add', '--home', homeDir, '--title', '金额', '--lesson', '单位为分',
+  ], { cwd, encoding: 'utf8', stdio: 'pipe' });
+  assert.throws(add, (err) => {
+    assert.match(err.stderr, /\.guardrails\.json/);
+    assert.doesNotMatch(err.stderr + err.stdout, /privateText/);
+    return err.status !== 0;
+  });
+  assert.equal(fs.readFileSync(config, 'utf8'), original);
+  assert.equal(fs.readFileSync(agents, 'utf8'), '项目约定\n');
+  assert.equal(fs.existsSync(path.join(cwd, '.aegis')), false);
+
+  fs.writeFileSync(config, original.replace(',}', '}'));
+  add();
+  const saved = JSON.parse(fs.readFileSync(config, 'utf8'));
+  assert.equal(saved.projectScope, 'frontend');
+  assert.deepEqual(saved.frozenPaths, ['privateText/']);
+  assert.equal(fs.existsSync(path.join(cwd, '.aegis/LESSONS.md')), true);
+});
+
+test('learn 写入: 项目和全局增删前校验经验库和配置，失败时保留全部文件', (t) => {
+  const homeDir = makeTmpDir('aegis-sm-store-');
+  t.after(() => fs.rmSync(homeDir, { recursive: true, force: true }));
+  const cwd = path.join(homeDir, 'repo');
+  fs.mkdirSync(cwd);
+  for (const target of ['project', 'global']) {
+    const opts = { cwd, homeDir, target };
+    const { rule, filesUpdated } = learnRule({ ...opts, title: '金额', lesson: '单位为分' });
+    const config = filesUpdated.find((file) => file.endsWith('guardrails.json'));
+    const registry = filesUpdated.find((file) => file.endsWith('learned-rules.json'));
+    const add = () => learnRule({ ...opts, title: '时区', lesson: '使用 UTC' });
+    const remove = () => removeLearnedRule({ ...opts, id: rule.id });
+    const snapshot = () => filesUpdated.map((file) => fs.readFileSync(file, 'utf8'));
+    for (const [file, bad] of [
+      [config, 'privateText'],
+      [config, '[]'],
+      [config, '{"pairedSync":[null]}'],
+      [registry, 'privateText'],
+      [registry, '{"rules":{}}'],
+    ]) {
+      const original = fs.readFileSync(file, 'utf8');
+      fs.writeFileSync(file, bad);
+      const before = snapshot();
+      for (const change of [add, remove]) {
+        assert.throws(change, (err) => err.message.includes(file) && !err.message.includes('privateText'));
+        assert.deepEqual(snapshot(), before);
+      }
+      fs.writeFileSync(file, original);
+    }
+    fs.writeFileSync(config, '{"frozenPaths":["legacy/"]}');
+    add();
+    assert.deepEqual(JSON.parse(fs.readFileSync(config, 'utf8')).frozenPaths, ['legacy/']);
+
+    fs.unlinkSync(config);
+    fs.mkdirSync(config);
+    const before = fs.readFileSync(registry, 'utf8');
+    assert.throws(add, (err) => err.message.includes(config));
+    assert.equal(fs.readFileSync(registry, 'utf8'), before);
+  }
+});
+
 test('learn remove: 删除最后一条经验后只清理根 AGENTS.md 中的自动引用', (t) => {
   const repo = makeTmpDir('aegis-sm-clean-');
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));

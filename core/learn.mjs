@@ -50,6 +50,40 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Unlike read-only lookups, updates must never overwrite a file we couldn't parse.
+function readJsonForUpdate(filePath, fallback) {
+  let value;
+  try {
+    if (!fs.lstatSync(filePath, { throwIfNoEntry: false })) return fallback;
+    value = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    throw new Error(`无法读取或解析 ${filePath}，请检查文件权限和 JSON 格式。`);
+  }
+  if (!isObject(value)) throw new Error(`${filePath} 的顶层必须是 JSON 对象。`);
+  return value;
+}
+
+function loadStoreForUpdate(target, cwd, homeDir) {
+  const paths = getStorePaths(target, cwd, homeDir);
+  const registry = readJsonForUpdate(paths.registryPath, { version: 1, rules: [] });
+  if (!Array.isArray(registry.rules) || !registry.rules.every(isObject)) {
+    throw new Error(`${paths.registryPath} 的 rules 必须是对象数组。`);
+  }
+  const guard = readJsonForUpdate(paths.guardrailsPath, {});
+  for (const key of ['pairedSync', 'learnedForbidPatterns', 'frozenPaths']) {
+    if (!Object.hasOwn(guard, key)) continue;
+    const validEntry = key === 'frozenPaths' ? (item) => typeof item === 'string' : isObject;
+    if (!Array.isArray(guard[key]) || !guard[key].every(validEntry)) {
+      throw new Error(`${paths.guardrailsPath} 的 ${key} 数组格式错误。`);
+    }
+  }
+  return { paths, registry, guard };
+}
+
 function normalizePairedSync(raw) {
   if (!raw) return null;
   if (typeof raw === 'string') {
@@ -256,14 +290,15 @@ function syncProjectLessonsRef(agentsPath, hasLessons) {
   return true;
 }
 
-function syncLearnedArtifacts(target, cwd, homeDir, rules, removedRule = null) {
-  const paths = getStorePaths(target, cwd, homeDir);
+function syncLearnedArtifacts(target, cwd, homeDir, store, removedRule = null) {
+  const { paths, registry, guard } = store;
+  const { rules } = registry;
   const filesUpdated = [];
 
   fs.mkdirSync(paths.baseDir, { recursive: true });
   fs.writeFileSync(
     paths.registryPath,
-    JSON.stringify({ version: 1, rules }, null, 2) + '\n',
+    JSON.stringify(registry, null, 2) + '\n',
     'utf8'
   );
   filesUpdated.push(paths.registryPath);
@@ -286,7 +321,6 @@ function syncLearnedArtifacts(target, cwd, homeDir, rules, removedRule = null) {
   }
 
   // 2. 同步物理拦截规则到 .guardrails.json 或 ~/.aegis/custom/global-guardrails.json
-  const guard = readJsonSafe(paths.guardrailsPath, {});
   guard.learnedForbidPatterns = rules
     .filter((r) => Boolean(r.forbidPattern))
     .map((r) => ({
@@ -317,25 +351,14 @@ function syncLearnedArtifacts(target, cwd, homeDir, rules, removedRule = null) {
     guard.pairedSync = preservedPaired;
   }
 
-  if (target === 'global') {
-    guard.frozenPaths = Array.from(
-      new Set(rules.filter((r) => Boolean(r.frozenPath)).map((r) => r.frozenPath))
-    );
-  } else {
-    const existingFrozen = Array.isArray(guard.frozenPaths) ? [...guard.frozenPaths] : [];
-    const remainingLearnedFrozen = new Set(
-      rules.filter((r) => Boolean(r.frozenPath)).map((r) => r.frozenPath)
-    );
-    const filteredFrozen =
-      removedRule?.frozenPath && !remainingLearnedFrozen.has(removedRule.frozenPath)
-        ? existingFrozen.filter((f) => f !== removedRule.frozenPath)
-        : existingFrozen;
-    for (const f of remainingLearnedFrozen) {
-      if (!filteredFrozen.includes(f)) filteredFrozen.push(f);
-    }
-    if (filteredFrozen.length > 0 || Array.isArray(guard.frozenPaths)) {
-      guard.frozenPaths = filteredFrozen;
-    }
+  // Keep manually configured paths in both project and global stores.
+  const frozen = new Set(guard.frozenPaths);
+  if (removedRule?.frozenPath) frozen.delete(removedRule.frozenPath);
+  for (const rule of rules) {
+    if (rule.frozenPath) frozen.add(rule.frozenPath);
+  }
+  if (frozen.size || guard.frozenPaths || target === 'global') {
+    guard.frozenPaths = [...frozen];
   }
 
   fs.mkdirSync(path.dirname(paths.guardrailsPath), { recursive: true });
@@ -410,9 +433,8 @@ export function learnRule(options = {}) {
   const dedupeSeed = `${domain}|${cleanForbid}|${pairKey}|${cleanFrozen}|${cleanLesson || cleanTitle}`;
   const id = 'L-' + createHash('sha256').update(dedupeSeed).digest('hex').slice(0, 8);
 
-  const paths = getStorePaths(target, cwd, homeDir);
-  const registry = readJsonSafe(paths.registryPath, { version: 1, rules: [] });
-  const rules = Array.isArray(registry.rules) ? [...registry.rules] : [];
+  const store = loadStoreForUpdate(target, cwd, homeDir);
+  const { rules } = store.registry;
 
   const now = new Date().toISOString();
   const cleanReason = String(reason || cleanLesson || cleanTitle).trim();
@@ -447,7 +469,7 @@ export function learnRule(options = {}) {
     );
   }
 
-  const filesUpdated = syncLearnedArtifacts(target, cwd, homeDir, rules);
+  const filesUpdated = syncLearnedArtifacts(target, cwd, homeDir, store);
   return {
     ok: true,
     deduplicated: existingIdx >= 0,
@@ -664,14 +686,13 @@ export function promoteLearnedRule(options = {}) {
 export function removeLearnedRule(options = {}) {
   const { cwd = process.cwd(), homeDir, id, target = 'project' } = options;
   if (!id) throw new Error('请指定要删除的规则 ID');
-  const paths = getStorePaths(target, cwd, homeDir);
-  const registry = readJsonSafe(paths.registryPath, { version: 1, rules: [] });
-  const rules = Array.isArray(registry.rules) ? [...registry.rules] : [];
+  const store = loadStoreForUpdate(target, cwd, homeDir);
+  const { rules } = store.registry;
   const idx = rules.findIndex((r) => r.id === id);
   if (idx === -1) {
     throw new Error(`在 ${target} 经验库中未找到规则 ${id}`);
   }
   const [removed] = rules.splice(idx, 1);
-  const filesUpdated = syncLearnedArtifacts(target, cwd, homeDir, rules, removed);
+  const filesUpdated = syncLearnedArtifacts(target, cwd, homeDir, store, removed);
   return { ok: true, removed, target, filesUpdated };
 }
