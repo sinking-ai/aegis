@@ -48,6 +48,7 @@ export {
 export { formatDoctorReport, runDoctor } from './core/doctor.mjs';
 export {
   LEARNED_DOMAINS,
+  getLearnedRule,
   learnRule,
   listLearnedRules,
   loadGlobalCustomGuardrails,

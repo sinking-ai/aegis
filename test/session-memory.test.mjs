@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { learnRule } from '../core/learn.mjs';
+import { getLearnedRule, learnRule, removeLearnedRule } from '../core/learn.mjs';
 import {
+  buildMemoryCapsule,
   clearHandoff,
   evaluatePulseHook,
   evaluateSessionStartHook,
@@ -167,6 +168,92 @@ test('shared handoff: 手写交接单保留四行摘要回退，并对原文和�
   assert.equal(restored.summary, '已完成 | 待联调 | 备注 | ghp_****[REDACTED]');
   assert.equal(restored.rawMarkdown.includes(secret), false);
   assert.deepEqual(restored.next, []);
+});
+
+test('learn show: 按 ID 查询单条脱敏经验，默认项目优先，可指定来源', (t) => {
+  const homeDir = makeTmpDir('aegis-sm-show-');
+  t.after(() => fs.rmSync(homeDir, { recursive: true, force: true }));
+  const cwd = path.join(homeDir, 'repo');
+  fs.mkdirSync(cwd);
+  const opts = { cwd, homeDir };
+  const secret = ['ghp', 'B'.repeat(36)].join('_');
+  const input = {
+    ...opts,
+    title: '退款校验',
+    lesson: `重新验证退款窗口 ${secret}`,
+    reason: `注意 ${secret}`,
+    tags: [secret],
+    pairedSync: { whenModified: 'api', requireNoticeOrUpdated: secret, strict: false },
+  };
+  const { rule } = learnRule({ ...input, target: 'global' });
+  assert.equal(getLearnedRule(rule.id, opts).scope, 'global');
+  assert.equal(getLearnedRule(rule.id, { ...opts, scope: 'project' }), null);
+  learnRule({ ...input, title: '本项目退款校验' });
+  const detail = getLearnedRule(rule.id, opts);
+  assert.equal(detail.scope, 'project');
+  assert.equal(detail.title, '本项目退款校验');
+  assert.equal(detail.id, rule.id);
+  assert.equal(detail.pairedSync.strict, false);
+  assert.match(detail.lesson, /重新验证退款窗口 .*\[REDACTED\]/);
+  assert.equal(JSON.stringify(detail).includes(secret), false);
+  assert.equal(getLearnedRule(rule.id, { ...opts, scope: 'global' }).title, '退款校验');
+  assert.equal(getLearnedRule('missing', opts), null);
+  const capsule = buildMemoryCapsule(cwd, { homeDir });
+  assert.ok(capsule.includes(`[${rule.id}] 本项目退款校验（注意 ghp_****[REDACTED]）`));
+  assert.equal(capsule.includes(secret), false);
+});
+
+test('learn show: 长交接和长经验仍保留多个经验 ID、下一步及完工提醒，按 UTF-8 限长', (t) => {
+  const homeDir = makeTmpDir('aegis-sm-index-');
+  t.after(() => fs.rmSync(homeDir, { recursive: true, force: true }));
+  const cwd = path.join(homeDir, 'repo');
+  fs.mkdirSync(cwd);
+  const longText = '待确认🧪'.repeat(500);
+  saveHandoff(cwd, { summary: longText, next: '验收确认', done: longText, notes: longText });
+  const ids = ['退款', '下单', '订单', '联调'].map((title) => {
+    const { rule } = learnRule({
+      cwd,
+      homeDir,
+      title: title === '退款' ? title : title + longText,
+      lesson: '仅详情可见' + title + longText,
+    });
+    return rule.id;
+  });
+  for (const [mode, budget, count] of [['full', 1500, 4], ['pulse', 850, 2]]) {
+    const capsule = buildMemoryCapsule(cwd, { homeDir, mode });
+    assert.ok(Buffer.byteLength(capsule) <= budget);
+    assert.equal(ids.filter((id) => capsule.includes(id)).length, count);
+    assert.match(capsule, /aegis learn show/);
+    assert.match(capsule, /Next: 验收确认/);
+    assert.match(capsule, /完工硬门禁.*aegis handoff save/);
+    assert.doesNotMatch(capsule, /仅详情可见|\uFFFD/u);
+  }
+});
+
+test('learn remove: 删除最后一条经验后只清理根 AGENTS.md 中的自动引用', (t) => {
+  const repo = makeTmpDir('aegis-sm-clean-');
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  initGitRepo(repo);
+  const cwd = path.join(repo, 'web');
+  fs.mkdirSync(cwd);
+  const agents = path.join(repo, 'AGENTS.md');
+  const subAgents = path.join(cwd, 'AGENTS.md');
+  const ref = '> 项目沉淀经验库：@.aegis/LESSONS.md';
+  fs.writeFileSync(agents, '首行\r\n');
+  fs.writeFileSync(subAgents, '子目录规范\n');
+  const first = learnRule({ cwd: repo, title: '第一条', lesson: '金额单位' });
+  const second = learnRule({ cwd, title: '第二条', lesson: '小数位数' });
+  const handwritten = `${ref}（手写说明）\r\n@.aegis/LESSONS.md\r\n`;
+  fs.appendFileSync(agents, handwritten);
+  removeLearnedRule({ cwd, id: first.rule.id });
+  const before = fs.readFileSync(agents, 'utf8');
+  assert.ok(before.split(/\r?\n/).includes(ref));
+  removeLearnedRule({ cwd, id: second.rule.id });
+  const after = fs.readFileSync(agents, 'utf8');
+  assert.equal(after.split(/\r?\n/).includes(ref), false);
+  assert.equal(after, '首行\r\n' + handwritten);
+  assert.equal(fs.readFileSync(subAgents, 'utf8'), '子目录规范\n');
+  assert.equal(fs.existsSync(path.join(repo, '.aegis/LESSONS.md')), false);
 });
 
 test('session-memory B (历史对话脉冲唤醒与零干扰): 历史老窗口首次唤醒、Turn1 零重复、12轮脉冲与压缩重锚', () => {

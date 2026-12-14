@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { resolveRepoRoot } from './git-utils.mjs';
 import { syncManagedFile } from './managed-files.mjs';
+import { redactSecrets } from './secret-guard.mjs';
 
 export const LEARNED_DOMAINS = Object.freeze([
   'general',
@@ -15,6 +16,7 @@ export const LEARNED_DOMAINS = Object.freeze([
 
 const SAFE_REGEX_BASELINES = ['', 'const safeIdentifier = 1;', 'package main'];
 const SOFT_LESSON_BLOAT_THRESHOLD = 30;
+const PROJECT_LESSONS_REF = '> 项目沉淀经验库：@.aegis/LESSONS.md';
 
 function resolveHomeDir(homeDir) {
   return homeDir || process.env.AEGIS_HOME || os.homedir();
@@ -234,6 +236,26 @@ function syncMountedHostLessons(homeDir, lessonsContent) {
   return updated;
 }
 
+function syncProjectLessonsRef(agentsPath, hasLessons) {
+  if (!fs.existsSync(agentsPath)) return false;
+  const raw = fs.readFileSync(agentsPath, 'utf8');
+  let next;
+  if (hasLessons) {
+    if (raw.includes('.aegis/LESSONS.md')) return false;
+    const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+    const sep = raw && !raw.endsWith('\n') ? eol : '';
+    next = `${raw}${sep}${PROJECT_LESSONS_REF}${eol}`;
+  } else {
+    next = raw
+      .split('\n')
+      .filter((line) => line.replace(/\r$/, '') !== PROJECT_LESSONS_REF)
+      .join('\n');
+  }
+  if (next === raw) return false;
+  fs.writeFileSync(agentsPath, next, 'utf8');
+  return true;
+}
+
 function syncLearnedArtifacts(target, cwd, homeDir, rules, removedRule = null) {
   const paths = getStorePaths(target, cwd, homeDir);
   const filesUpdated = [];
@@ -251,18 +273,6 @@ function syncLearnedArtifacts(target, cwd, homeDir, rules, removedRule = null) {
   if (lessonsContent) {
     fs.writeFileSync(paths.lessonsPath, lessonsContent, 'utf8');
     filesUpdated.push(paths.lessonsPath);
-
-    if (target === 'project') {
-      const repoAgentsPath = path.join(cwd, 'AGENTS.md');
-      if (fs.existsSync(repoAgentsPath)) {
-        const agentsText = fs.readFileSync(repoAgentsPath, 'utf8');
-        if (!agentsText.includes('.aegis/LESSONS.md')) {
-          const refBlock = '\n> 项目沉淀经验库：@.aegis/LESSONS.md\n';
-          fs.writeFileSync(repoAgentsPath, agentsText.trimEnd() + '\n' + refBlock, 'utf8');
-          filesUpdated.push(repoAgentsPath);
-        }
-      }
-    }
   } else if (fs.existsSync(paths.lessonsPath)) {
     fs.rmSync(paths.lessonsPath, { force: true });
     filesUpdated.push(paths.lessonsPath);
@@ -270,6 +280,9 @@ function syncLearnedArtifacts(target, cwd, homeDir, rules, removedRule = null) {
 
   if (target === 'global') {
     filesUpdated.push(...syncMountedHostLessons(homeDir, lessonsContent));
+  } else {
+    const agentsPath = path.join(resolveRepoRoot(cwd), 'AGENTS.md');
+    if (syncProjectLessonsRef(agentsPath, Boolean(lessonsContent))) filesUpdated.push(agentsPath);
   }
 
   // 2. 同步物理拦截规则到 .guardrails.json 或 ~/.aegis/custom/global-guardrails.json
@@ -453,13 +466,27 @@ export function listLearnedRules(options = {}) {
   const projectRules =
     scope === 'global'
       ? []
-      : readJsonSafe(projectPaths.registryPath, { rules: [] }).rules || [];
+      : readJsonSafe(projectPaths.registryPath, { rules: [] })?.rules || [];
   const globalRules =
     scope === 'project'
       ? []
-      : readJsonSafe(globalPaths.registryPath, { rules: [] }).rules || [];
+      : readJsonSafe(globalPaths.registryPath, { rules: [] })?.rules || [];
 
   return { projectRules, globalRules };
+}
+
+export function getLearnedRule(id, options = {}) {
+  if (!id) return null;
+  const { projectRules, globalRules } = listLearnedRules(options);
+  for (const [scope, rules] of [['project', projectRules], ['global', globalRules]]) {
+    const rule = Array.isArray(rules) && rules.find((item) => item?.id === id);
+    if (!rule) continue;
+    // Includes nested paths, tags and pairedSync without changing the enforcement rule.
+    return JSON.parse(JSON.stringify({ ...rule, scope }), (_, value) =>
+      typeof value === 'string' ? redactSecrets(value) : value
+    );
+  }
+  return null;
 }
 
 export function matchLearnedRules(options = {}) {

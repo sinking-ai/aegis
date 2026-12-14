@@ -12,6 +12,7 @@ import { runPreToolHookStdin } from '../core/hook-router.mjs';
 import { initProject } from '../core/init-project.mjs';
 import { installGlobal, uninstallGlobal } from '../core/install-global.mjs';
 import {
+  getLearnedRule,
   learnRule,
   listLearnedRules,
   matchLearnedRules,
@@ -79,6 +80,7 @@ function printHelp() {
   aegis baseline [--save | --shrink | --check] [--force] [--json] [--cwd <dir>]
   aegis learn [add] --title <title> [--reason <text>] [--lesson <text>] [--forbid <regex>] [--pair <A:B>] [--freeze <path>] [--paths <p1,p2>] [--tags <t1,t2>] [--domain <general|backend|frontend|collaboration|workflow>] [--global | --project] [--cwd <dir>] [--home <dir>]
   aegis learn list [--project | --global | --all] [--json] [--cwd <dir>] [--home <dir>]
+  aegis learn show <id> [--project | --global] [--json] [--cwd <dir>] [--home <dir>]
   aegis learn match [--query <text>] [--files <f1,f2>] [--limit <n>] [--json] [--cwd <dir>] [--home <dir>]
   aegis learn promote <id> [--cwd <dir>] [--home <dir>]
   aegis learn remove <id> [--global | --project] [--cwd <dir>] [--home <dir>]
@@ -361,6 +363,32 @@ async function main() {
 
   if (cmd === 'learn') {
     const sub = positionals[1] || 'add';
+    if (sub === 'show') {
+      const id = positionals[2] || (typeof flags.id === 'string' ? flags.id : '');
+      const scope = flags.global ? 'global' : flags.project ? 'project' : 'all';
+      const invalid = !id || (flags.global && flags.project);
+      const rule = invalid ? null : getLearnedRule(id, { cwd, homeDir, scope });
+      if (!rule) {
+        const error = invalid ? '用法 aegis learn show <id> [--project | --global]' : '指定范围内未找到该经验。';
+        if (flags.json) console.log(JSON.stringify({ ok: false, error }));
+        else console.error(error);
+        process.exitCode = invalid ? 2 : 1;
+        return;
+      }
+      if (flags.json) {
+        console.log(JSON.stringify(rule, null, 2));
+        return;
+      }
+      console.log(`[${rule.scope}:${rule.id}][${rule.domain}] ${rule.title}`);
+      if (rule.lesson) console.log(rule.lesson);
+      if (rule.reason && rule.reason !== rule.lesson && rule.reason !== rule.title) console.log('原因 · ' + rule.reason);
+      if (rule.paths?.length) console.log('适用路径 · ' + rule.paths.join(', '));
+      if (rule.tags?.length) console.log('标签 · ' + rule.tags.join(', '));
+      if (rule.forbidPattern) console.log('禁用模式 · ' + rule.forbidPattern);
+      if (rule.frozenPath) console.log('冻结路径 · ' + rule.frozenPath);
+      if (rule.pairedSync) console.log(`同步更新 · ${rule.pairedSync.whenModified} → ${rule.pairedSync.requireNoticeOrUpdated}`);
+      return;
+    }
     if (sub === 'list') {
       const scope = flags.global ? 'global' : flags.project ? 'project' : 'all';
       const res = listLearnedRules({ cwd, homeDir, scope });

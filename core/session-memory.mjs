@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { loadGuardrailsConfig } from './config.mjs';
 import { computeDiffHash, gitExec, hasHeadCommit, resolveGitDir, resolveRepoRoot } from './git-utils.mjs';
-import { listLearnedRules, matchLearnedRules } from './learn.mjs';
+import { matchLearnedRules } from './learn.mjs';
 import { verifyReviewStamp } from './review-pack.mjs';
 import { redactSecrets } from './secret-guard.mjs';
 import { checkTaskVerification, getTaskScope } from './task-scope.mjs';
@@ -13,14 +13,19 @@ import { runGuardrailsCheck } from './verify-guardrails.mjs';
 const MAX_SESSION_FILES = 64;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const HANDOFF_TITLE = '# Aegis Cross-Window Handoff Capsule';
+const COMPLETION_REMINDER =
+  '[完工硬门禁] 改代码后停手前必过 aegis check（修Bug补回归单测）-> 独立只读 code-auditor 审查 -> 切窗/压缩前跑 aegis handoff save。';
 
 export function truncateUtf8(text, maxBytes = 1500) {
+  return clipUtf8(text, maxBytes, '\n... [truncated]');
+}
+
+function clipUtf8(text, maxBytes, suffix) {
   const input = String(text || '');
   if (!Number.isFinite(maxBytes) || maxBytes <= 0) return '';
   const limit = Math.trunc(maxBytes);
   if (Buffer.byteLength(input, 'utf8') <= limit) return input;
 
-  const suffix = '\n... [truncated]';
   const suffixBytes = Buffer.byteLength(suffix, 'utf8');
   const budget = limit > suffixBytes + 16 ? limit - suffixBytes : limit;
 
@@ -347,6 +352,22 @@ function extractPorcelainPaths(lines) {
   return out;
 }
 
+function fitCapsule(lines, maxBytes) {
+  // Reserve the reminder and separators. Short entries release their unused bytes
+  // to the longer ones, preserving the original display order.
+  let remaining = maxBytes - Buffer.byteLength(COMPLETION_REMINDER) - lines.length;
+  if (remaining <= 0) return truncateUtf8(COMPLETION_REMINDER, maxBytes);
+  const parts = lines.map((line) => redactSecrets(line));
+  const order = parts.map((text, i) => ({ i, bytes: Buffer.byteLength(text) }));
+  order.sort((a, b) => a.bytes - b.bytes);
+  for (const [rank, { i }] of order.entries()) {
+    const share = Math.floor(remaining / (order.length - rank));
+    parts[i] = clipUtf8(parts[i], share, '…');
+    remaining -= Buffer.byteLength(parts[i]);
+  }
+  return [...parts, COMPLETION_REMINDER].filter(Boolean).join('\n');
+}
+
 export function buildMemoryCapsule(cwd, options = {}) {
   const repoRoot = resolveRepoRoot(cwd);
   const mode = options.mode === 'pulse' ? 'pulse' : 'full';
@@ -397,11 +418,10 @@ export function buildMemoryCapsule(cwd, options = {}) {
       currentBranch && handoff.branch && handoff.branch !== currentBranch
         ? ` (原分支:${handoff.branch}->当前:${currentBranch})`
         : '';
-    const nextStr = handoff.next?.length ? ` | Next: ${handoff.next.join(' -> ')}` : '';
-    const doneStr =
-      mode === 'full' && handoff.done?.length ? ` | Done: ${handoff.done.slice(0, 3).join(', ')}` : '';
-    const notesStr = handoff.notes ? ` | 留意: ${handoff.notes}` : '';
-    lines.push(`[跨窗交接${branchWarn}] ${handoff.summary || '存在未完结断点'}${doneStr}${nextStr}${notesStr}`);
+    lines.push(`[跨窗交接${branchWarn}] ${handoff.summary || '存在未完结断点'}`);
+    if (handoff.next?.length) lines.push(`Next: ${handoff.next.join(' -> ')}`);
+    if (mode === 'full' && handoff.done?.length) lines.push(`Done: ${handoff.done.slice(0, 3).join(', ')}`);
+    if (handoff.notes) lines.push(`留意: ${handoff.notes}`);
   }
 
   const dirtyPaths = extractPorcelainPaths(safeGitStatusLines(repoRoot, 15));
@@ -433,17 +453,17 @@ export function buildMemoryCapsule(cwd, options = {}) {
     preferLessons: true,
   });
   if (matchRes.matched.length > 0) {
-    const summaryList = matchRes.matched
-      .map(({ rule: r }) => `${r.title}${r.reason ? `(${r.reason})` : ''}`)
-      .join('；');
-    lines.push(`[历史踩坑必避] ${summaryList}`);
+    lines.push('[历史踩坑必避] 详情请运行 aegis learn show <id>');
+    for (const { rule } of matchRes.matched) {
+      const id = rule.id ? `[${rule.id}] ` : '';
+      const reason = rule.reason && rule.reason !== rule.title && rule.reason !== rule.lesson
+        ? `（${rule.reason}）` : '';
+      const preview = redactSecrets(`${id}${rule.title}${reason}`).replace(/\s+/g, ' ');
+      lines.push(clipUtf8(preview, 120, '…'));
+    }
   }
 
-  lines.push(
-    '[完工硬门禁] 改代码后停手前必过 aegis check（修Bug补回归单测）-> 独立只读 code-auditor 审查 -> 切窗/压缩前跑 aegis handoff save。'
-  );
-
-  return truncateUtf8(redactSecrets(lines.join('\n')), maxBytes);
+  return fitCapsule(lines, maxBytes);
 }
 
 const SUPPORTED_LIFECYCLE_HOSTS = new Set(['antigravity', 'claude', 'gemini', 'cline', 'exit2']);

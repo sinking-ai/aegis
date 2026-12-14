@@ -34,17 +34,19 @@ aegis learn add --project --domain backend \
 # 2. 按需检索与当前任务最匹配的历史记忆
 aegis learn match --query "订单退款 时区" --files "internal/order/service.go"
 
-# 2. 沉淀文件联动同步约束
+aegis learn show L-xxxxxxxx  # 用上一步的 ID 读取单条经验详情
+
+# 3. 沉淀文件联动同步约束
 aegis learn add --project --domain collaboration \
   --title "改 API 封装必须同步契约清单" \
   --pair "web/src/services/api.ts:scripts/api-contract-manifest.json"
 
-# 3. 沉淀跨项目全局架构经验（存于 ~/.aegis/custom/，升级不丢）
+# 4. 沉淀跨项目全局架构经验（存于 ~/.aegis/custom/，升级不丢）
 aegis learn add --global --domain frontend \
   --title "列表数字 0 与 false 禁止用 || 兜底" \
   --lesson "渲染数值 0 或布尔 false 时统一使用 ?? 而非 ||，防止误显示为 '-'。"
 
-# 4. 查看与跨端升格
+# 5. 查看与跨端升格
 aegis learn list
-aegis learn promote <L-xxxxxxxx>
+aegis learn promote L-xxxxxxxx
 ```
