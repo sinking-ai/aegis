@@ -10,7 +10,7 @@ import {
   createOpenCodePlugin,
   createPiExtension,
 } from '../core/agent-adapters.mjs';
-import { runDoctor } from '../core/doctor.mjs';
+import { runDoctor, runRepoDoctor } from '../core/doctor.mjs';
 import { evaluatePreToolHook, formatPreToolResponse } from '../core/hook-router.mjs';
 import { initProject } from '../core/init-project.mjs';
 import { installGlobal, uninstallGlobal } from '../core/install-global.mjs';
@@ -26,6 +26,78 @@ function initGitRepo(dir) {
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir, stdio: 'pipe' });
   execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir, stdio: 'pipe' });
 }
+
+test('repo doctor: Cline 和 Cursor 的链接分别从各自的规则文件指向仓库根目录', (t) => {
+  const repo = makeTmpDir('aegis-repo-links-');
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  initProject(repo, { adapters: 'cline,cursor' });
+  for (const file of ['.clinerules/00-aegis.md', '.cursor/rules/aegis.mdc']) {
+    const link = fs.readFileSync(path.join(repo, file), 'utf8').match(/\[AGENTS\.md\]\(([^)]+)\)/);
+    assert.equal(path.resolve(repo, path.dirname(file), link[1]), path.join(repo, 'AGENTS.md'));
+  }
+});
+
+test('repo doctor: 在子目录只读检查 Aegis 规则与经验链接，忽略用户正文和未启用的宿主', (t) => {
+  const repo = makeTmpDir('aegis-repo-doctor-');
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  initGitRepo(repo);
+  const subdir = path.join(repo, 'src', 'nested');
+  fs.mkdirSync(subdir, { recursive: true });
+  initProject(repo, { adapters: 'cline,cursor' });
+  const cline = '.clinerules/00-aegis.md';
+  const card = path.join(repo, cline);
+  const custom = '# User rules\r\nKeep this file.\r\n';
+  fs.writeFileSync(path.join(repo, '.cursor/rules/aegis.mdc'), custom);
+  fs.writeFileSync(path.join(repo, 'AGENTS.md'), custom + '> 项目沉淀经验库：@.aegis/LESSONS.md\r\n');
+  fs.mkdirSync(path.join(repo, '.aegis'));
+  const lessons = path.join(repo, '.aegis/LESSONS.md');
+  fs.writeFileSync(lessons, '# Lessons\n');
+  const clean = runRepoDoctor(subdir);
+  assert.equal(clean.ok, true);
+  assert.deepEqual(clean.diagnostics, []);
+  assert.ok(clean.checkedFiles.includes(cline));
+  assert.ok(clean.checkedFiles.includes('.aegis/LESSONS.md'));
+  assert.ok(clean.checkedFiles.every((file) => !path.isAbsolute(file)));
+
+  fs.unlinkSync(lessons);
+  const broken = fs.readFileSync(card, 'utf8').replace('../AGENTS.md', '../../private-value.md');
+  fs.writeFileSync(card, broken);
+  const result = runRepoDoctor(subdir);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.diagnostics.map(({ file, line }) => [file, line]), [['AGENTS.md', 3], [cline, 3]]);
+  assert.doesNotMatch(JSON.stringify(result), /private-value/);
+  assert.equal(fs.readFileSync(card, 'utf8'), broken);
+  assert.equal(fs.existsSync(lessons), false);
+  assert.equal(fs.readFileSync(path.join(repo, '.cursor/rules/aegis.mdc'), 'utf8'), custom);
+});
+
+test('repo doctor: 缺失文件、JSON 格式与禁用正则错误可定位且不回显配置内容', (t) => {
+  const repo = makeTmpDir('aegis-repo-config-');
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const missing = runRepoDoctor(repo);
+  assert.equal(missing.ok, false);
+  assert.deepEqual(missing.diagnostics.map((d) => d.file), ['AGENTS.md', '.guardrails.json']);
+  assert.deepEqual(fs.readdirSync(repo), []);
+  fs.writeFileSync(path.join(repo, 'AGENTS.md'), '# Custom\n');
+  const config = path.join(repo, '.guardrails.json');
+  for (const raw of ['{"private-value": ', 'null', '[]', '{"forbidCodePatterns":"private-value"}']) {
+    fs.writeFileSync(config, raw);
+    const report = runRepoDoctor(repo);
+    assert.equal(report.ok, false);
+    assert.equal(report.diagnostics[0].file, '.guardrails.json');
+    assert.doesNotMatch(JSON.stringify(report), /private-value/);
+  }
+  fs.writeFileSync(config, JSON.stringify({
+    forbidCodePatterns: ['valid', 'private-value['],
+    learnedForbidPatterns: [{ pattern: 'private-value(' }],
+  }));
+  const invalid = runRepoDoctor(repo);
+  assert.equal(invalid.diagnostics.length, 2);
+  assert.ok(invalid.diagnostics.every((d) => d.ruleId && d.severity === 'error'));
+  assert.doesNotMatch(JSON.stringify(invalid), /private-value/);
+  fs.writeFileSync(config, '{}');
+  assert.equal(runRepoDoctor(repo).ok, true);
+});
 
 test('multi-agent A (多方言协议归一化): Gemini CLI / Cline SEARCH-REPLACE / Qwen / Kimi exit2 精准拦截与响应格式', () => {
   const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -450,6 +522,7 @@ test('multi-agent C (零垃圾目录智能挂载 & 国内/外多 IDE 薄指针 +
     fs.writeFileSync(path.join(repo, 'go.mod'), 'module example.com/demo\n\ngo 1.24\n');
     const initRes = initProject(repo, { adapters: 'all' });
     assert.equal(initRes.adapters.length, 11);
+    assert.deepEqual(runRepoDoctor(repo).diagnostics, []);
     for (const rel of [
       '.trae/rules/aegis.md',
       '.qoder/rules/aegis.md',

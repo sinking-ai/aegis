@@ -4,6 +4,8 @@ import path from 'node:path';
 import { canUseMacSandboxExec, OFFLINE_ENV, whichSync } from './offline-runner.mjs';
 import { scanSecretsInText } from './secret-guard.mjs';
 
+export { runRepoDoctor } from './repo-doctor.mjs';
+
 const OSS_CLI_LIST = [
   { name: 'node', required: true },
   { name: 'git', required: true },

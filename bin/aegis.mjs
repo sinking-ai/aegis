@@ -7,7 +7,7 @@ import {
   shrinkBaseline,
 } from '../core/baseline.mjs';
 import { validateCommitMessage } from '../core/commit-check.mjs';
-import { formatDoctorReport, runDoctor } from '../core/doctor.mjs';
+import { formatDoctorReport, runDoctor, runRepoDoctor } from '../core/doctor.mjs';
 import { runPreToolHookStdin } from '../core/hook-router.mjs';
 import { initProject } from '../core/init-project.mjs';
 import { installGlobal, uninstallGlobal } from '../core/install-global.mjs';
@@ -37,14 +37,16 @@ import {
   unlockTaskScope,
 } from '../core/task-scope.mjs';
 import { loadGuardrailsConfig, runGuardrailsCheck } from '../core/verify-guardrails.mjs';
+import { runDiagnosticCommand } from './diagnostics.mjs';
 
 function parseArgs(argv) {
   const flags = {};
   const positionals = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg.startsWith('--base=')) {
-      flags.base = arg.slice('--base='.length);
+    if (arg.startsWith('--base=') || arg.startsWith('--format=')) {
+      const separator = arg.indexOf('=');
+      flags[arg.slice(2, separator)] = arg.slice(separator + 1);
     } else if (arg.startsWith('--')) {
       const key = arg.slice(2);
       const next = argv[i + 1];
@@ -87,6 +89,7 @@ function printHelp() {
   aegis review [--packet | --stamp | --verify-stamp] [--staged] [--require-test] [--reviewer <name>] [--cwd <dir>]
   aegis init [--scope <auto|backend|frontend|fullstack>] [--adapters <auto|all|none|list>] [--force] [--dry-run] [--cwd <dir>]
   aegis doctor [--home <dir>] [--json]
+  aegis doctor --repo [--cwd <dir>] [--json | --format text|json|github]
   aegis install-global [--targets <auto|all|list>] [--dry-run] [--home <dir>]
   aegis uninstall-global [--dry-run] [--home <dir>]
   aegis hook <pre-tool-use | session-start | pre-invocation | user-prompt-submit | stop> [--readonly] [--host <antigravity|claude|gemini|cline|exit2>] [--cwd <dir>] [--home <dir>]
@@ -533,6 +536,10 @@ async function main() {
   }
 
   if (cmd === 'doctor') {
+    if (flags.repo) {
+      runDiagnosticCommand(flags, 'repo', () => runRepoDoctor(cwd));
+      return;
+    }
     const report = runDoctor({
       homeDir: typeof flags.home === 'string' ? path.resolve(flags.home) : undefined,
     });

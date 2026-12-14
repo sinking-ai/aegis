@@ -35,7 +35,7 @@ const ADAPTER_MARKER_DIRS = Object.freeze({
   opencode: '.opencode',
 });
 
-const THIN_RULE_POINTERS = Object.freeze({
+export const THIN_RULE_POINTERS = Object.freeze({
   trae: {
     file: '.trae/rules/aegis.md',
     frontmatter: 'alwaysApply: true',
@@ -102,6 +102,7 @@ function resolveRepoAdapters(cwd, rawAdapters = 'auto') {
 }
 
 function buildThinRuleCard(spec, projectName, stack) {
+  const agentsLink = path.posix.relative(path.posix.dirname(spec.file), 'AGENTS.md');
   const subdirs = [
     ...(stack.backendSubdirs || []).map((s) => `\`${s}/AGENTS.md\``),
     ...(stack.frontendSubdirs || []).map((s) => `\`${s}/AGENTS.md\``),
@@ -111,7 +112,7 @@ function buildThinRuleCard(spec, projectName, stack) {
     : '';
   return (
     `${header}# Aegis Guardrails Pointer (${spec.title})\n\n` +
-    `- 动笔前必读唯一事实源：根目录 [AGENTS.md](../../AGENTS.md)` +
+    `- 动笔前必读唯一事实源：根目录 [AGENTS.md](${agentsLink})` +
     (subdirs.length ? ` 及按端隔离子卡：${subdirs.join('、')}` : '') +
     `\n- 写前范围锁与验证：\`aegis task lock --allow ...\` · \`aegis task verify -- <cmd>\` · \`aegis check --staged\`\n` +
     `- 切窗或 \`/compact\` 前交接：\`aegis handoff save --summary "..." --next "..."\`\n`

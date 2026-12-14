@@ -45,7 +45,7 @@ export {
   runOfflineSync,
   whichSync,
 } from './core/offline-runner.mjs';
-export { formatDoctorReport, runDoctor } from './core/doctor.mjs';
+export { formatDoctorReport, runDoctor, runRepoDoctor } from './core/doctor.mjs';
 export {
   LEARNED_DOMAINS,
   getLearnedRule,
