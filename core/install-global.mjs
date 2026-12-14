@@ -9,7 +9,7 @@ const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const TPL_DIR = path.join(ROOT_DIR, 'templates');
 
 // The standalone installation in ~/.aegis runs without the package manifest.
-export const AEGIS_VERSION = '1.6.0';
+export const AEGIS_VERSION = '1.6.1';
 
 export const SUPPORTED_GLOBAL_TARGETS = Object.freeze([
   'antigravity',

@@ -4,6 +4,15 @@ All notable changes to **Aegis (`aegis-guard-cli`)** are documented in this file
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1] - 2026-12-15
+
+### Fixed
+- The quick starts now cover installation from npm and a full source checkout. The shell and PowerShell installers require files from the repository and cannot run from a downloaded script alone.
+- Release previews can inspect an already published tarball without triggering npm's duplicate version check.
+
+### Changed
+- Stable GitHub Releases now publish a tested tarball to npm through GitHub Actions using trusted publishing and provenance.
+
 ## [1.6.0] - 2026-12-14
 
 ### Added

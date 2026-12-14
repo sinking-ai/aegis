@@ -7,7 +7,7 @@
 **Zero-Dependency, Kernel-Offline AI Coding Guardrails & Anti-Amnesia Harness for Antigravity, Claude Code, Codex, Pi Agent, DeepSeek Harness, Qwen, CodeBuddy, Kimi, Trae & 15+ Agents**
 
 <p align="center">
-  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.6.0" /></a>&nbsp;
+  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.6.1" /></a>&nbsp;
   <a href="#1-quick-start"><img src="./assets/badges/node.svg" width="84" height="20" alt="node >= 20" /></a>&nbsp;
   <a href="./package.json"><img src="./assets/badges/deps.svg" width="112" height="20" alt="runtime deps 0" /></a>&nbsp;
   <a href="#9-security-boundaries-anatomy--zero-network-audit"><img src="./assets/badges/offline.svg" width="136" height="20" alt="sandbox 100% offline" /></a>&nbsp;
@@ -37,35 +37,37 @@
 
 **Requirements:** **Node.js `>= 20`** and **Git** (no `npm install` needed; zero third-party runtime dependencies). Optional host scanners ([`gitleaks`](https://github.com/gitleaks/gitleaks), [`ast-grep`](https://ast-grep.github.io/), [`squawk`](https://squawk.com/), [`ruff`](https://docs.astral.sh/ruff/)) are orchestrated inside an OS kernel network-offline cage whenever present.
 
-### 1.1 One-Command Global Installation (Once Per Machine)
+### 1.1 Install Aegis
 
-**Install the CLI with npm**
+**Install or update the CLI with npm on macOS, Linux or Windows**
 
 ```bash
 npm install -g aegis-guard-cli
 aegis --version
 ```
 
-Installing the CLI leaves agent settings unchanged. To connect local agents, preview the changes with `aegis install-global --dry-run` and then run `aegis install-global`. For project checks alone, continue to the next section.
+Installing the CLI leaves agent settings unchanged. For project checks alone, continue to the next section. To connect local agents or update existing hooks, preview the changes before installing.
 
-**macOS / Linux:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sinking-ai/aegis/main/install.sh | sh
+aegis install-global --dry-run
+aegis install-global
+aegis doctor
 ```
 
-**Windows (PowerShell):**
-```powershell
-irm https://raw.githubusercontent.com/sinking-ai/aegis/main/install.ps1 | iex
-```
+**Install from source**
 
-**Clone, Verify & Dry-Run First (Recommended):**
+To review the code before installation, clone the repository and run the installer from its root. Both `install.sh` and `install.ps1` require the repository's `bin/`, `core/` and `templates/` directories.
+
 ```bash
-git clone https://github.com/sinking-ai/aegis.git && cd aegis
-npm test                                    # Run unit, multi-agent and lifecycle tests
-node ./bin/aegis.mjs doctor                 # Read-only host mount, secret & sandbox check
+git clone https://github.com/sinking-ai/aegis.git
+cd aegis
+npm test
 node ./bin/aegis.mjs install-global --dry-run
 node ./bin/aegis.mjs install-global
+node ./bin/aegis.mjs doctor
 ```
+
+After installing from source, ensure `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows) is on your `PATH`. Run `aegis --version` to verify the installation.
 
 ### 1.2 Initialize Any Project in 5 Seconds
 

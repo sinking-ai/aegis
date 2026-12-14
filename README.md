@@ -7,7 +7,7 @@
 **面向 Google Antigravity、Claude Code、Codex CLI、Pi Agent、DeepSeek Harness 及阿里 Qwen / 腾讯 CodeBuddy / Kimi / Trae / Qoder 等国内外 15+ AI 编程工具的零依赖离线工程护栏**
 
 <p align="center">
-  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.6.0" /></a>&nbsp;
+  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.6.1" /></a>&nbsp;
   <a href="#一快速开始"><img src="./assets/badges/node.svg" width="84" height="20" alt="node >= 20" /></a>&nbsp;
   <a href="./package.json"><img src="./assets/badges/deps.svg" width="112" height="20" alt="runtime deps 0" /></a>&nbsp;
   <a href="#九安全边界与零外联自证"><img src="./assets/badges/offline.svg" width="136" height="20" alt="sandbox 100% offline" /></a>&nbsp;
@@ -37,35 +37,37 @@
 
 **基础要求**：本机已安装 **Node.js `>= 20`** 与 **Git**（无需安装任何外部 `npm` 依赖，源码即运行态）。可选配合本机已安装的 [`gitleaks`](https://github.com/gitleaks/gitleaks)、[`ast-grep`](https://ast-grep.github.io/)、[`squawk`](https://squawk.com/)、[`ruff`](https://docs.astral.sh/ruff/) 在系统内核断网笼子内并发串联深扫。
 
-### 1.1 一键本机安装（配置 1 次，全部项目自动生效）
+### 1.1 安装 Aegis
 
-**使用 npm 安装命令行工具**
+**通过 npm 安装或更新命令行工具（macOS、Linux、Windows）**
 
 ```bash
 npm install -g aegis-guard-cli
 aegis --version
 ```
 
-安装 CLI 不会改动 Agent 配置。需要接入宿主时，先运行 `aegis install-global --dry-run` 预览，再运行 `aegis install-global`。仅使用项目检查功能可直接进入下一节。
+安装 CLI 不会改动 Agent 配置。只需要项目检查时，可直接进入下一节。要接入本机 Agent 或更新已安装的钩子，先预览改动，确认后再安装。
 
-**macOS / Linux：**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sinking-ai/aegis/main/install.sh | sh
+aegis install-global --dry-run
+aegis install-global
+aegis doctor
 ```
 
-**Windows (PowerShell)：**
-```powershell
-irm https://raw.githubusercontent.com/sinking-ai/aegis/main/install.ps1 | iex
-```
+**从源码安装**
 
-**源码克隆 & 先预览后挂载（推荐工程团队审阅后再装）：**
+如需先审阅源码，可克隆仓库并在根目录执行以下命令。`install.sh` 和 `install.ps1` 都依赖仓库内的 `bin/`、`core/` 和 `templates/`，单独下载脚本无法完成安装。
+
 ```bash
-git clone https://github.com/sinking-ai/aegis.git && cd aegis
-npm test                                    # 运行单元、多宿主和生命周期回归测试
-node ./bin/aegis.mjs doctor                 # 只读巡检本机三端配置、密钥风险与沙盒就绪度
+git clone https://github.com/sinking-ai/aegis.git
+cd aegis
+npm test
 node ./bin/aegis.mjs install-global --dry-run
 node ./bin/aegis.mjs install-global
+node ./bin/aegis.mjs doctor
 ```
+
+从源码安装后，请确保 `~/.local/bin`（Windows 为 `%USERPROFILE%\.local\bin`）在 `PATH` 中，再运行 `aegis --version` 检查版本。
 
 不想切终端？把下面这句话直接发给你的 AI 编程助手即可：
 

@@ -76,7 +76,8 @@ jobs:
           npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP" --json |
             jq -er '"integrity=" + .[0].integrity' >> "$GITHUB_OUTPUT"
           echo "file=$file" >> "$GITHUB_OUTPUT"
-          npm publish "$file" --dry-run --access public --ignore-scripts
+          # npm publish --dry-run rejects existing versions before the integrity check on reruns.
+          npm pack "$file" --dry-run --ignore-scripts
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
