@@ -268,6 +268,8 @@ test('verify-guardrails & review-pack: 精准拦截 SQL 触发器、孤儿迁移
 test('init, installGlobal & uninstallGlobal: 在隔离假 HOME 中验证三端挂载与干净卸载，绝不污染真实宿主环境', () => {
   const fakeHome = makeTmpDir('aegis-home-');
   const fakeRepo = makeTmpDir('aegis-init-');
+  const hostPlugin = path.join(os.homedir(), '.gemini/config/plugins/aegis');
+  const pluginWasPresent = fs.existsSync(hostPlugin);
   try {
     // 预设现有 Codex 与 Claude Hook（验证无损合并）
     fs.mkdirSync(path.join(fakeHome, '.codex'), { recursive: true });
@@ -347,7 +349,7 @@ test('init, installGlobal & uninstallGlobal: 在隔离假 HOME 中验证三端�
     assert.equal(claudeAfter.hooks.UserPromptSubmit.length, 0);
 
     // 确认真实宿主环境未被触碰挂载
-    assert.equal(fs.existsSync(path.join(os.homedir(), '.gemini/config/plugins/aegis')), false);
+    assert.equal(fs.existsSync(hostPlugin), pluginWasPresent);
   } finally {
     fs.rmSync(fakeHome, { recursive: true, force: true });
     fs.rmSync(fakeRepo, { recursive: true, force: true });

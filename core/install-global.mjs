@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildGlobalBridgeSource } from './agent-adapters.mjs';
+import { syncManagedFile } from './managed-files.mjs';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TPL_DIR = path.join(ROOT_DIR, 'templates');
@@ -71,13 +72,6 @@ function mergeHookList(existingList, newEntry) {
   return list;
 }
 
-function removeHookFromList(existingList) {
-  if (!Array.isArray(existingList)) return [];
-  return existingList.filter(
-    (item) => !(Array.isArray(item?.hooks) && item.hooks.some((h) => isAegisHookCommand(h?.command)))
-  );
-}
-
 function resolveGlobalTargets(homeDir, rawTargets = 'auto') {
   const opt = String(rawTargets || 'auto').trim().toLowerCase();
   if (!opt || opt === 'auto') {
@@ -127,13 +121,28 @@ function mergeJsonHooksFile(filePath, eventEntries, dryRun, logs) {
 
 function removeJsonHooksFile(filePath, eventNames, dryRun, logs) {
   if (!fs.existsSync(filePath)) return;
-  const obj = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  const bin = JSON.stringify(path.join(path.dirname(filePath), '..', '.aegis/bin/aegis.mjs'));
+  const raw = fs.readFileSync(filePath, 'utf8');
+  if (!raw.includes('aegis.mjs')) return;
+  let obj;
+  try {
+    obj = JSON.parse(raw);
+  } catch {
+    logs.push(`preserved (invalid JSON, inspect hooks manually): ${filePath}`);
+    return;
+  }
   let changed = false;
   for (const ev of eventNames) {
-    if (obj.hooks?.[ev]) {
-      obj.hooks[ev] = removeHookFromList(obj.hooks[ev]);
+    if (!Array.isArray(obj.hooks?.[ev])) continue;
+    obj.hooks[ev] = obj.hooks[ev].flatMap((item) => {
+      if (!Array.isArray(item?.hooks)) return [item];
+      const hooks = item.hooks.filter((h) =>
+        !(isAegisHookCommand(h?.command) && String(h.command).includes(bin))
+      );
+      if (hooks.length === item.hooks.length) return [item];
       changed = true;
-    }
+      return hooks.length ? [{ ...item, hooks }] : [];
+    });
   }
   if (changed) {
     if (!dryRun) fs.writeFileSync(filePath, JSON.stringify(obj, null, 2) + '\n', 'utf8');
@@ -168,6 +177,35 @@ function removeDelimitedTomlBlock(filePath, dryRun, logs) {
     fs.writeFileSync(filePath, next ? `${next}\n` : '', 'utf8');
   }
   logs.push(`cleaned: ${filePath}`);
+}
+
+const AGY_TEMPLATES = {
+  'rules/AGENTS.md': 'GLOBAL_AGENTS.md',
+  'agents/code-auditor.md': 'code-auditor.md',
+  'skills/code-review/SKILL.md': 'code-review-skill.md',
+  'skills/task-breakdown/SKILL.md': 'task-breakdown-skill.md',
+  'skills/aegis-learn/SKILL.md': 'aegis-learn-skill.md',
+};
+
+const BRIDGES = {
+  pi: '.pi/agent/extensions/aegis.mjs',
+  opencode: '.config/opencode/plugins/aegis.mjs',
+  dsh: '.deepseek-harness/plugins/aegis.mjs',
+};
+
+function removePluginFiles(homeDir, options) {
+  const plugin = path.join(homeDir, '.gemini/config/plugins/aegis');
+  const files = ['plugin.json', 'hooks.json', 'rules/CUSTOM_LESSONS.md', ...Object.keys(AGY_TEMPLATES)];
+  for (const name of files) {
+    const file = path.join(plugin, name);
+    const removed = syncManagedFile(homeDir, file, null, options);
+    if (!removed || options.dryRun) continue;
+    // Never recursively delete user files or a plugin installed from a Git checkout.
+    for (let dir = path.dirname(file); dir !== path.dirname(plugin); dir = path.dirname(dir)) {
+      if (!fs.lstatSync(dir).isDirectory() || fs.readdirSync(dir).length) break;
+      fs.rmdirSync(dir);
+    }
+  }
 }
 
 function copyDirRecursive(srcDir, destDir) {
@@ -263,24 +301,17 @@ export function installGlobal(options = {}) {
         Stop: [{ type: 'command', command: stopHookCommand, timeout: 10 }],
       },
     };
-    if (!dryRun) {
-      fs.mkdirSync(path.join(agyPluginDir, 'rules'), { recursive: true });
-      fs.mkdirSync(path.join(agyPluginDir, 'agents'), { recursive: true });
-      fs.mkdirSync(path.join(agyPluginDir, 'skills', 'code-review'), { recursive: true });
-      fs.mkdirSync(path.join(agyPluginDir, 'skills', 'task-breakdown'), { recursive: true });
-      fs.mkdirSync(path.join(agyPluginDir, 'skills', 'aegis-learn'), { recursive: true });
-      fs.writeFileSync(path.join(agyPluginDir, 'plugin.json'), JSON.stringify(agyPluginJson, null, 2) + '\n');
-      fs.writeFileSync(path.join(agyPluginDir, 'hooks.json'), JSON.stringify(agyHooksJson, null, 2) + '\n');
-      fs.copyFileSync(path.join(TPL_DIR, 'GLOBAL_AGENTS.md'), path.join(agyPluginDir, 'rules', 'AGENTS.md'));
-      fs.copyFileSync(path.join(TPL_DIR, 'code-auditor.md'), path.join(agyPluginDir, 'agents', 'code-auditor.md'));
-      fs.copyFileSync(path.join(TPL_DIR, 'code-review-skill.md'), path.join(agyPluginDir, 'skills', 'code-review', 'SKILL.md'));
-      fs.copyFileSync(path.join(TPL_DIR, 'task-breakdown-skill.md'), path.join(agyPluginDir, 'skills', 'task-breakdown', 'SKILL.md'));
-      fs.copyFileSync(path.join(TPL_DIR, 'aegis-learn-skill.md'), path.join(agyPluginDir, 'skills', 'aegis-learn', 'SKILL.md'));
-      if (hasCustomLessons) {
-        fs.copyFileSync(customLessonsPath, path.join(agyPluginDir, 'rules', 'CUSTOM_LESSONS.md'));
-      }
+    const files = {
+      'plugin.json': JSON.stringify(agyPluginJson, null, 2) + '\n',
+      'hooks.json': JSON.stringify(agyHooksJson, null, 2) + '\n',
+      'rules/CUSTOM_LESSONS.md': hasCustomLessons ? fs.readFileSync(customLessonsPath) : null,
+    };
+    for (const [name, template] of Object.entries(AGY_TEMPLATES)) {
+      files[name] = fs.readFileSync(path.join(TPL_DIR, template));
     }
-    logs.push(`plugin: ${agyPluginDir}`);
+    for (const [name, content] of Object.entries(files)) {
+      syncManagedFile(homeDir, path.join(agyPluginDir, name), content, { dryRun, logs });
+    }
   }
 
   // 3. 对齐 Codex (~/.codex)
@@ -328,12 +359,10 @@ export function installGlobal(options = {}) {
     const claudeDir = path.join(homeDir, '.claude');
     mergeGlobalRefs(path.join(claudeDir, 'CLAUDE.md'));
 
-    const claudeAuditorPath = path.join(claudeDir, 'agents', 'code-auditor.md');
-    if (!dryRun) {
-      fs.mkdirSync(path.dirname(claudeAuditorPath), { recursive: true });
-      fs.copyFileSync(path.join(TPL_DIR, 'code-auditor.md'), claudeAuditorPath);
-    }
-    logs.push(`agent: ${claudeAuditorPath}`);
+    syncManagedFile(
+      homeDir, path.join(claudeDir, 'agents/code-auditor.md'),
+      fs.readFileSync(path.join(TPL_DIR, 'code-auditor.md')), { dryRun, logs }
+    );
 
     mergeJsonHooksFile(
       path.join(claudeDir, 'settings.json'),
@@ -412,12 +441,10 @@ export function installGlobal(options = {}) {
   if (targets.has('codebuddy')) {
     const cbDir = path.join(homeDir, '.codebuddy');
     mergeGlobalRefs(path.join(cbDir, 'CODEBUDDY.md'));
-    const cbAuditor = path.join(cbDir, 'agents', 'code-auditor.md');
-    if (!dryRun) {
-      fs.mkdirSync(path.dirname(cbAuditor), { recursive: true });
-      fs.copyFileSync(path.join(TPL_DIR, 'code-auditor.md'), cbAuditor);
-    }
-    logs.push(`agent: ${cbAuditor}`);
+    syncManagedFile(
+      homeDir, path.join(cbDir, 'agents/code-auditor.md'),
+      fs.readFileSync(path.join(TPL_DIR, 'code-auditor.md')), { dryRun, logs }
+    );
     mergeJsonHooksFile(
       path.join(cbDir, 'settings.json'),
       {
@@ -478,57 +505,19 @@ export function installGlobal(options = {}) {
     mergeDelimitedTomlBlock(path.join(kimiDir, 'config.toml'), kimiToml, dryRun, logs);
   }
 
-  if (targets.has('pi')) {
-    const piAgentDir = path.join(homeDir, '.pi', 'agent');
-    mergeGlobalRefs(path.join(piAgentDir, 'AGENTS.md'));
-    const piExtPath = path.join(piAgentDir, 'extensions', 'aegis.mjs');
-    if (!dryRun) {
-      fs.mkdirSync(path.dirname(piExtPath), { recursive: true });
-      fs.writeFileSync(piExtPath, buildGlobalBridgeSource('pi', stagedIndexPath), 'utf8');
-    }
-    logs.push(`extension: ${piExtPath}`);
+  if (targets.has('pi')) mergeGlobalRefs(path.join(homeDir, '.pi/agent/AGENTS.md'));
+  if (targets.has('opencode')) mergeGlobalRefs(path.join(homeDir, '.config/opencode/AGENTS.md'));
+  for (const [host, relative] of Object.entries(BRIDGES)) {
+    if (!targets.has(host) || (host === 'dsh' && !explicitDsh)) continue;
+    syncManagedFile(homeDir, path.join(homeDir, relative), buildGlobalBridgeSource(host, stagedIndexPath), { dryRun, logs });
   }
 
-  if (targets.has('opencode')) {
-    const ocDir = path.join(homeDir, '.config', 'opencode');
-    mergeGlobalRefs(path.join(ocDir, 'AGENTS.md'));
-    const ocPluginPath = path.join(ocDir, 'plugins', 'aegis.mjs');
-    if (!dryRun) {
-      fs.mkdirSync(path.dirname(ocPluginPath), { recursive: true });
-      fs.writeFileSync(ocPluginPath, buildGlobalBridgeSource('opencode', stagedIndexPath), 'utf8');
-    }
-    logs.push(`plugin: ${ocPluginPath}`);
-  }
-
-  if (targets.has('dsh') && explicitDsh) {
-    const dshPluginPath = path.join(homeDir, '.deepseek-harness', 'plugins', 'aegis.mjs');
-    if (!dryRun) {
-      fs.mkdirSync(path.dirname(dshPluginPath), { recursive: true });
-      fs.writeFileSync(dshPluginPath, buildGlobalBridgeSource('dsh', stagedIndexPath), 'utf8');
-    }
-    logs.push(`plugin: ${dshPluginPath}`);
-  }
-
-  // 5. 跨平台安装 ~/.local/bin/aegis (Unix 软链 / Windows .cmd shim)
+  const binDir = path.join(homeDir, '.local/bin');
   if (process.platform === 'win32') {
-    const winCmdPath = path.join(homeDir, '.local', 'bin', 'aegis.cmd');
-    if (!dryRun) {
-      fs.mkdirSync(path.dirname(winCmdPath), { recursive: true });
-      fs.writeFileSync(winCmdPath, `@echo off\r\nnode "${stagedBinPath}" %*\r\n`, 'utf8');
-    }
-    logs.push(`win-shim: ${winCmdPath} -> ${stagedBinPath}`);
+    const shim = `@echo off\r\nnode "${stagedBinPath}" %*\r\n`;
+    syncManagedFile(homeDir, path.join(binDir, 'aegis.cmd'), shim, { dryRun, logs });
   } else {
-    const localBinLink = path.join(homeDir, '.local', 'bin', 'aegis');
-    if (!dryRun) {
-      fs.mkdirSync(path.dirname(localBinLink), { recursive: true });
-      try {
-        if (fs.lstatSync(localBinLink)) fs.unlinkSync(localBinLink);
-      } catch {
-        // ignore missing
-      }
-      fs.symlinkSync(stagedBinPath, localBinLink);
-    }
-    logs.push(`symlink: ${localBinLink} -> ${stagedBinPath}`);
+    syncManagedFile(homeDir, path.join(binDir, 'aegis'), stagedBinPath, { dryRun, logs, symlink: true });
   }
 
   const customArchiveDir = path.join(homeDir, '.aegis', 'custom');
@@ -544,11 +533,7 @@ export function uninstallGlobal(options = {}) {
   const dryRun = Boolean(options.dryRun);
   const logs = [];
 
-  const agyPluginDir = path.join(homeDir, '.gemini', 'config', 'plugins', 'aegis');
-  if (fs.existsSync(agyPluginDir)) {
-    if (!dryRun) fs.rmSync(agyPluginDir, { recursive: true, force: true });
-    logs.push(`removed: ${agyPluginDir}`);
-  }
+  removePluginFiles(homeDir, { dryRun, logs });
 
   const globalRulesRef = `@${path.join(homeDir, '.aegis', 'GLOBAL_AGENTS.md')}`;
   const customLessonsRef = `@${path.join(homeDir, '.aegis', 'custom', 'GLOBAL_LESSONS.md')}`;
@@ -564,12 +549,13 @@ export function uninstallGlobal(options = {}) {
     path.join(homeDir, '.config', 'opencode', 'AGENTS.md'),
   ]) {
     if (fs.existsSync(mdFile)) {
-      const next = fs
-        .readFileSync(mdFile, 'utf8')
+      const current = fs.readFileSync(mdFile, 'utf8');
+      const next = current
         .split('\n')
         .filter((l) => l.trim() !== globalRulesRef && l.trim() !== customLessonsRef)
         .join('\n');
-      if (!dryRun) fs.writeFileSync(mdFile, next.trim() ? `${next.trimEnd()}\n` : '');
+      if (next === current) continue;
+      if (!dryRun) fs.writeFileSync(mdFile, next);
       logs.push(`cleaned: ${mdFile}`);
     }
   }
@@ -612,40 +598,14 @@ export function uninstallGlobal(options = {}) {
   );
   removeDelimitedTomlBlock(path.join(homeDir, '.kimi-code', 'config.toml'), dryRun, logs);
 
-  for (const agentFile of [
-    path.join(homeDir, '.claude', 'agents', 'code-auditor.md'),
-    path.join(homeDir, '.codebuddy', 'agents', 'code-auditor.md'),
-  ]) {
-    if (fs.existsSync(agentFile)) {
-      if (!dryRun) fs.rmSync(agentFile, { force: true });
-      logs.push(`removed: ${agentFile}`);
-    }
+  for (const host of ['claude', 'codebuddy']) {
+    syncManagedFile(homeDir, path.join(homeDir, `.${host}`, 'agents/code-auditor.md'), null, { dryRun, logs });
   }
-
-  for (const bridgeFile of [
-    path.join(homeDir, '.pi', 'agent', 'extensions', 'aegis.mjs'),
-    path.join(homeDir, '.config', 'opencode', 'plugins', 'aegis.mjs'),
-    path.join(homeDir, '.deepseek-harness', 'plugins', 'aegis.mjs'),
-  ]) {
-    if (fs.existsSync(bridgeFile) && fs.readFileSync(bridgeFile, 'utf8').includes('Managed by Aegis')) {
-      if (!dryRun) fs.rmSync(bridgeFile, { force: true });
-      logs.push(`removed: ${bridgeFile}`);
-    }
+  for (const relative of Object.values(BRIDGES)) {
+    syncManagedFile(homeDir, path.join(homeDir, relative), null, { dryRun, logs });
   }
-
-  for (const binItem of [
-    path.join(homeDir, '.local', 'bin', 'aegis'),
-    path.join(homeDir, '.local', 'bin', 'aegis.cmd'),
-  ]) {
-    try {
-      if (fs.lstatSync(binItem)) {
-        if (!dryRun) fs.unlinkSync(binItem);
-        logs.push(`removed: ${binItem}`);
-      }
-    } catch {
-      // ignore
-    }
-  }
+  syncManagedFile(homeDir, path.join(homeDir, '.local/bin/aegis'), null, { dryRun, logs, symlink: true });
+  syncManagedFile(homeDir, path.join(homeDir, '.local/bin/aegis.cmd'), null, { dryRun, logs });
 
   const customArchiveDir = path.join(homeDir, '.aegis', 'custom');
   if (fs.existsSync(customArchiveDir)) {

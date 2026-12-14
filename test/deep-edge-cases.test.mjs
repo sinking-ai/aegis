@@ -195,11 +195,14 @@ test('deep-edge B (Monorepo 子目录对齐 + 先装后学引用同步 + 全生�
       title: '禁止忽略上下文超时',
       lesson: '外部调用必须传入带超时的 Context',
     });
+    const pluginLessons = path.join(fakeHome, '.gemini/config/plugins/aegis/rules/CUSTOM_LESSONS.md');
+    assert.match(fs.readFileSync(pluginLessons, 'utf8'), /禁止忽略上下文超时/);
     assert.equal(fs.readFileSync(path.join(fakeHome, '.claude/CLAUDE.md'), 'utf8').includes('GLOBAL_LESSONS.md'), true);
     assert.equal(fs.readFileSync(path.join(fakeHome, '.codex/AGENTS.md'), 'utf8').includes('GLOBAL_LESSONS.md'), true);
     assert.equal(fs.readFileSync(path.join(fakeHome, '.qwen/QWEN.md'), 'utf8').includes('GLOBAL_LESSONS.md'), true);
 
     removeLearnedRule({ cwd: repo, homeDir: fakeHome, id: learnedGlobal.rule.id, target: 'global' });
+    assert.equal(fs.existsSync(pluginLessons), false);
     assert.equal(fs.readFileSync(path.join(fakeHome, '.claude/CLAUDE.md'), 'utf8').includes('GLOBAL_LESSONS.md'), false);
 
     // 3. runDoctor 必须巡检 Qwen/Kimi 中的明文密钥与高危 @latest MCP 并全程脱敏

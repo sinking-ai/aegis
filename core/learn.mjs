@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveRepoRoot } from './git-utils.mjs';
+import { syncManagedFile } from './managed-files.mjs';
 
 export const LEARNED_DOMAINS = Object.freeze([
   'general',
@@ -196,11 +197,7 @@ function syncMountedHostLessons(homeDir, lessonsContent) {
   const updated = [];
   if (fs.existsSync(agyRulesDir)) {
     const customLessonsTarget = path.join(agyRulesDir, 'CUSTOM_LESSONS.md');
-    if (lessonsContent) {
-      fs.writeFileSync(customLessonsTarget, lessonsContent, 'utf8');
-      updated.push(customLessonsTarget);
-    } else if (fs.existsSync(customLessonsTarget)) {
-      fs.rmSync(customLessonsTarget, { force: true });
+    if (syncManagedFile(resolvedHome, customLessonsTarget, lessonsContent || null)) {
       updated.push(customLessonsTarget);
     }
   }

@@ -281,6 +281,117 @@ test('multi-agent B (进程内 <0.5ms 原生扩展): Pi Agent / DeepSeek Harness
   }
 });
 
+test('code-auditor: 只装 Codex 或重装 Claude / CodeBuddy 均保留已有同名文件', (t) => {
+  const homeDir = makeTmpDir('aegis-existing-auditors-');
+  t.after(() => fs.rmSync(homeDir, { recursive: true, force: true }));
+  const template = fs.readFileSync(new URL('../templates/code-auditor.md', import.meta.url), 'utf8');
+  const originals = [
+    [path.join(homeDir, '.claude', 'agents', 'code-auditor.md'), '# My own agent\n'],
+    // 旧版本未记录归属，内容与模板相同也不能直接接管。
+    [path.join(homeDir, '.codebuddy', 'agents', 'code-auditor.md'), template],
+  ];
+  for (const [file, content] of originals) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  }
+  for (const targets of ['codex', 'claude,codebuddy']) {
+    const install = installGlobal({ homeDir, targets });
+    for (const [file, content] of originals) {
+      assert.equal(fs.readFileSync(file, 'utf8'), content);
+      if (targets !== 'codex') {
+        assert.ok(install.logs.some((line) => line.includes('preserved') && line.includes(file)));
+      }
+    }
+    uninstallGlobal({ homeDir });
+    for (const [file, content] of originals) assert.equal(fs.readFileSync(file, 'utf8'), content);
+  }
+});
+
+test('code-auditor: 重装、预览及卸载区分托管文件和安装后手动修改的文件', (t) => {
+  const homeDir = makeTmpDir('aegis-managed-auditors-');
+  t.after(() => fs.rmSync(homeDir, { recursive: true, force: true }));
+  const claude = path.join(homeDir, '.claude', 'agents', 'code-auditor.md');
+  const buddy = path.join(homeDir, '.codebuddy', 'agents', 'code-auditor.md');
+  const options = { homeDir, targets: 'claude,codebuddy' };
+  installGlobal({ ...options, dryRun: true });
+  assert.deepEqual(fs.readdirSync(homeDir), []);
+  installGlobal(options);
+  const original = fs.readFileSync(claude, 'utf8');
+  assert.equal(fs.readFileSync(buddy, 'utf8'), original);
+  fs.writeFileSync(buddy, '# Customized\n');
+  const preview = uninstallGlobal({ homeDir, dryRun: true });
+  assert.ok(preview.logs.includes(`removed: ${claude}`));
+  assert.ok(preview.logs.some((line) => line.includes('preserved') && line.includes(buddy)));
+  assert.equal(fs.readFileSync(claude, 'utf8'), original);
+  installGlobal(options);
+  assert.equal(fs.readFileSync(buddy, 'utf8'), '# Customized\n');
+  uninstallGlobal({ homeDir });
+  assert.equal(fs.existsSync(claude), false);
+  assert.equal(fs.readFileSync(buddy, 'utf8'), '# Customized\n');
+
+  // 卸载后用户新建文件，即使内容相同也不能再按旧记录删除。
+  fs.writeFileSync(claude, original);
+  uninstallGlobal({ homeDir });
+  assert.equal(fs.readFileSync(claude, 'utf8'), original);
+});
+
+test('install-global: 保留已有命令、插件目录中的用户文件和手动修改的扩展', (t) => {
+  const homeDir = makeTmpDir('aegis-owned-');
+  t.after(() => fs.rmSync(homeDir, { recursive: true, force: true }));
+  const plugin = path.join(homeDir, '.gemini/config/plugins/aegis');
+  const userFiles = [
+    path.join(homeDir, '.local/bin/aegis'),
+    path.join(homeDir, '.local/bin/aegis.cmd'),
+    path.join(plugin, 'rules/AGENTS.md'),
+    path.join(plugin, 'notes.md'),
+    path.join(homeDir, '.config/opencode/plugins/aegis.mjs'),
+  ];
+  for (const file of userFiles) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'user content\n');
+  }
+  const assertIntact = () => {
+    for (const file of userFiles) assert.equal(fs.readFileSync(file, 'utf8'), 'user content\n', file);
+  };
+  installGlobal({ homeDir, targets: 'codex' });
+  uninstallGlobal({ homeDir });
+  assertIntact();
+
+  const options = { homeDir, targets: 'antigravity,pi,opencode' };
+  installGlobal(options);
+  assertIntact();
+  const extension = path.join(homeDir, '.pi/agent/extensions/aegis.mjs');
+  fs.appendFileSync(extension, '// keep this edit\n');
+  const agent = path.join(plugin, 'agents/code-auditor.md');
+  fs.writeFileSync(agent, 'customized');
+  installGlobal(options);
+  uninstallGlobal({ homeDir });
+  assertIntact();
+  assert.match(fs.readFileSync(extension, 'utf8'), /keep this edit/);
+  assert.equal(fs.readFileSync(agent, 'utf8'), 'customized');
+  assert.equal(fs.existsSync(path.join(plugin, 'hooks.json')), false);
+});
+
+test('uninstall-global: 保留同组的用户 Hook 和无关宿主的配置格式', (t) => {
+  const homeDir = makeTmpDir('aegis-mixed-hooks-');
+  t.after(() => fs.rmSync(homeDir, { recursive: true, force: true }));
+  const other = path.join(homeDir, '.claude');
+  fs.mkdirSync(other);
+  const settings = '{"hooks":{"Stop":[{"hooks":[{"command":"manual"}]}]}}';
+  fs.writeFileSync(path.join(other, 'settings.json'), settings);
+  fs.writeFileSync(path.join(other, 'CLAUDE.md'), 'original');
+  installGlobal({ homeDir, targets: 'codex' });
+  const file = path.join(homeDir, '.codex/hooks.json');
+  const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const manual = { type: 'command', command: 'my-review' };
+  config.hooks.Stop[0].hooks.push(manual);
+  fs.writeFileSync(file, JSON.stringify(config));
+  uninstallGlobal({ homeDir });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).hooks.Stop[0].hooks, [manual]);
+  assert.equal(fs.readFileSync(path.join(other, 'settings.json'), 'utf8'), settings);
+  assert.equal(fs.readFileSync(path.join(other, 'CLAUDE.md'), 'utf8'), 'original');
+});
+
 test('multi-agent C (零垃圾目录智能挂载 & 国内/外多 IDE 薄指针 + Aider 防跳钩子)', async () => {
   const cleanHome = makeTmpDir('aegis-ma-c-clean-');
   const populatedHome = makeTmpDir('aegis-ma-c-pop-');
@@ -327,6 +438,7 @@ test('multi-agent C (零垃圾目录智能挂载 & 国内/外多 IDE 薄指针 +
     }
 
     uninstallGlobal({ homeDir: populatedHome });
+    assert.equal(fs.existsSync(path.join(populatedHome, '.codebuddy', 'agents', 'code-auditor.md')), false);
     assert.equal(fs.existsSync(path.join(populatedHome, '.pi', 'agent', 'extensions', 'aegis.mjs')), false);
     assert.equal(fs.existsSync(path.join(populatedHome, '.config', 'opencode', 'plugins', 'aegis.mjs')), false);
     assert.equal(fs.existsSync(path.join(populatedHome, '.deepseek-harness', 'plugins', 'aegis.mjs')), false);
