@@ -71,6 +71,8 @@ jobs:
         id: pack
         run: |
           file="$RUNNER_TEMP/aegis-guard-cli-${RELEASE_TAG#v}.tgz"
+          # Use the tagged bytes instead of the CRLF checkout conversion for the installer.
+          git show HEAD:install.ps1 > install.ps1
           npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP" --json |
             jq -er '"integrity=" + .[0].integrity' >> "$GITHUB_OUTPUT"
           echo "file=$file" >> "$GITHUB_OUTPUT"
