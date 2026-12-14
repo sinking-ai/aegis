@@ -10,7 +10,7 @@ import { validateCommitMessage } from '../core/commit-check.mjs';
 import { formatDoctorReport, runDoctor, runRepoDoctor } from '../core/doctor.mjs';
 import { runPreToolHookStdin } from '../core/hook-router.mjs';
 import { initProject } from '../core/init-project.mjs';
-import { installGlobal, uninstallGlobal } from '../core/install-global.mjs';
+import { AEGIS_VERSION, installGlobal, uninstallGlobal } from '../core/install-global.mjs';
 import {
   getLearnedRule,
   learnRule,
@@ -71,6 +71,7 @@ function printHelp() {
   console.log(`aegis (aegis) — 零依赖本地离线工程护栏与跨 Agent 审查套件
 
 用法:
+  aegis --version | -v
   aegis check [--staged | --all | --base <ref>] [--json | --format text|json|github] [--strict-warnings] [--strict-stamp] [--require-test] [--no-external] [--cwd <dir>] [--home <dir>]
     --base  检查与指定分支或提交的共同祖先到 HEAD 的已提交变更，适用于 PR 检查
   aegis check-commit [--file <msg-file> | --message <text>] [--cwd <dir>]
@@ -106,6 +107,11 @@ async function main() {
   const cwd = flags.cwd ? path.resolve(String(flags.cwd)) : process.cwd();
 
   const homeDir = typeof flags.home === 'string' ? path.resolve(flags.home) : undefined;
+
+  if (mainArgv[0] === '--version' || mainArgv[0] === '-v') {
+    console.log(AEGIS_VERSION);
+    return;
+  }
 
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
     printHelp();

@@ -7,7 +7,7 @@
 **面向 Google Antigravity、Claude Code、Codex CLI、Pi Agent、DeepSeek Harness 及阿里 Qwen / 腾讯 CodeBuddy / Kimi / Trae / Qoder 等国内外 15+ AI 编程工具的零依赖离线工程护栏**
 
 <p align="center">
-  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.5.1" /></a>&nbsp;
+  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.6.0" /></a>&nbsp;
   <a href="#一快速开始"><img src="./assets/badges/node.svg" width="84" height="20" alt="node >= 20" /></a>&nbsp;
   <a href="./package.json"><img src="./assets/badges/deps.svg" width="112" height="20" alt="runtime deps 0" /></a>&nbsp;
   <a href="#九安全边界与零外联自证"><img src="./assets/badges/offline.svg" width="136" height="20" alt="sandbox 100% offline" /></a>&nbsp;
@@ -38,6 +38,15 @@
 **基础要求**：本机已安装 **Node.js `>= 20`** 与 **Git**（无需安装任何外部 `npm` 依赖，源码即运行态）。可选配合本机已安装的 [`gitleaks`](https://github.com/gitleaks/gitleaks)、[`ast-grep`](https://ast-grep.github.io/)、[`squawk`](https://squawk.com/)、[`ruff`](https://docs.astral.sh/ruff/) 在系统内核断网笼子内并发串联深扫。
 
 ### 1.1 一键本机安装（配置 1 次，全部项目自动生效）
+
+**使用 npm 安装命令行工具**
+
+```bash
+npm install -g aegis-guard-cli
+aegis --version
+```
+
+安装 CLI 不会改动 Agent 配置。需要接入宿主时，先运行 `aegis install-global --dry-run` 预览，再运行 `aegis install-global`。仅使用项目检查功能可直接进入下一节。
 
 **macOS / Linux：**
 ```bash
@@ -488,7 +497,7 @@ import {
   lockTaskScope,
   recordTaskVerification,
   writeReviewStamp,
-} from 'aegis-guard';
+} from 'aegis-guard-cli';
 ```
 
 </details>

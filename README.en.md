@@ -7,7 +7,7 @@
 **Zero-Dependency, Kernel-Offline AI Coding Guardrails & Anti-Amnesia Harness for Antigravity, Claude Code, Codex, Pi Agent, DeepSeek Harness, Qwen, CodeBuddy, Kimi, Trae & 15+ Agents**
 
 <p align="center">
-  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.5.1" /></a>&nbsp;
+  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.6.0" /></a>&nbsp;
   <a href="#1-quick-start"><img src="./assets/badges/node.svg" width="84" height="20" alt="node >= 20" /></a>&nbsp;
   <a href="./package.json"><img src="./assets/badges/deps.svg" width="112" height="20" alt="runtime deps 0" /></a>&nbsp;
   <a href="#9-security-boundaries-anatomy--zero-network-audit"><img src="./assets/badges/offline.svg" width="136" height="20" alt="sandbox 100% offline" /></a>&nbsp;
@@ -38,6 +38,15 @@
 **Requirements:** **Node.js `>= 20`** and **Git** (no `npm install` needed; zero third-party runtime dependencies). Optional host scanners ([`gitleaks`](https://github.com/gitleaks/gitleaks), [`ast-grep`](https://ast-grep.github.io/), [`squawk`](https://squawk.com/), [`ruff`](https://docs.astral.sh/ruff/)) are orchestrated inside an OS kernel network-offline cage whenever present.
 
 ### 1.1 One-Command Global Installation (Once Per Machine)
+
+**Install the CLI with npm**
+
+```bash
+npm install -g aegis-guard-cli
+aegis --version
+```
+
+Installing the CLI leaves agent settings unchanged. To connect local agents, preview the changes with `aegis install-global --dry-run` and then run `aegis install-global`. For project checks alone, continue to the next section.
 
 **macOS / Linux:**
 ```bash
@@ -349,7 +358,7 @@ aegis learn show L-xxxxxxxx --global --json
 
 When a file lock and a process allowlist are both active, paths must satisfy both. A process allowing `src` still respects a file lock limited to `src/orders`. Exclusions from both lists apply. Overlapping wildcard rules are displayed with `∩`.
 
-**ESM API:** `import { evaluatePreToolHook, evaluateSessionStartHook, evaluatePulseHook, evaluateStopHook, createPiExtension, createDshPlugin, createOpenCodePlugin, saveHandoff, runGuardrailsCheck, getLearnedRule, runRepoDoctor, scanArchitectureContent, detectCircularDependencies, saveBaseline, shrinkBaseline, redactSecrets, lockTaskScope, recordTaskVerification, writeReviewStamp } from 'aegis-guard';`
+**ESM API:** `import { evaluatePreToolHook, evaluateSessionStartHook, evaluatePulseHook, evaluateStopHook, createPiExtension, createDshPlugin, createOpenCodePlugin, saveHandoff, runGuardrailsCheck, getLearnedRule, runRepoDoctor, scanArchitectureContent, detectCircularDependencies, saveBaseline, shrinkBaseline, redactSecrets, lockTaskScope, recordTaskVerification, writeReviewStamp } from 'aegis-guard-cli';`
 
 </details>
 

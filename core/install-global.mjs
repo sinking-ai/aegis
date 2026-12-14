@@ -8,6 +8,9 @@ import { syncManagedFile } from './managed-files.mjs';
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TPL_DIR = path.join(ROOT_DIR, 'templates');
 
+// The standalone installation in ~/.aegis runs without the package manifest.
+export const AEGIS_VERSION = '1.6.0';
+
 export const SUPPORTED_GLOBAL_TARGETS = Object.freeze([
   'antigravity',
   'claude',
@@ -278,7 +281,7 @@ export function installGlobal(options = {}) {
     const agyPluginJson = {
       name: 'aegis',
       displayName: 'Aegis — 全栈工程边界、内核断网门禁与独立只读审查套件',
-      version: '1.5.1',
+      version: AEGIS_VERSION,
       description:
         '全通道 PreToolUse 硬拦截 + SessionStart/PreInvocation/Stop 防失忆闭环 + 国内外全生态 Agent 适配 + 物理只读 code-auditor',
       disabled: false,

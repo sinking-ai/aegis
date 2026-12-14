@@ -1,12 +1,13 @@
 # Changelog
 
-All notable changes to **Aegis (`aegis-guard`)** are documented in this file.
+All notable changes to **Aegis (`aegis-guard-cli`)** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.6.0] - 2026-12-14
 
 ### Added
+- The npm package name is `aegis-guard-cli`. The command stays `aegis`. Run `aegis --version` or `aegis -v` to verify the installed version.
 - `aegis learn show <id>` reads a single redacted lesson from the project or global store. Session previews include lesson IDs and leave room for next steps and the completion reminder.
 - `aegis doctor --repo` checks project configuration, regular expressions, Aegis adapter links and lesson references without modifying the repository.
 - `aegis check` and `aegis doctor --repo` support JSON and GitHub Actions annotations. Line-level checks report the file, line and rule ID. Machine-readable output excludes source excerpts and scanner logs.

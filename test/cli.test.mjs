@@ -24,6 +24,22 @@ function fixture(t, { initialCommit = true } = {}) {
   return { cwd, homeDir, git, run, check };
 }
 
+test('release: CLI、独立运行时、插件清单和 Git 钩子与 npm 包信息一致', (t) => {
+  const { cwd, homeDir, run } = fixture(t);
+  const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const pkg = json(new URL('../package.json', import.meta.url));
+  assert.equal(json(new URL('../plugin.json', import.meta.url)).version, pkg.version);
+  assert.equal(run('--version').stdout.trim(), pkg.version);
+  assert.equal(run('install-global', '--targets', 'antigravity').status, 0);
+  const installed = path.join(homeDir, '.aegis', 'bin', 'aegis.mjs');
+  assert.equal(execFileSync(process.execPath, [installed, '-v'], { cwd, encoding: 'utf8' }).trim(), pkg.version);
+  const plugin = path.join(homeDir, '.gemini', 'config', 'plugins', 'aegis', 'plugin.json');
+  assert.equal(json(plugin).version, pkg.version);
+  assert.equal(run('init').status, 0);
+  const hook = fs.readFileSync(path.join(cwd, '.githooks', 'pre-commit'), 'utf8');
+  assert.ok(hook.includes('npm i -g ' + pkg.name + ' '));
+});
+
 test('check: 首次提交前 --all 同时覆盖未跟踪和已暂存后继续编辑的文件', (t) => {
   const { cwd, git, check } = fixture(t, { initialCommit: false });
   fs.writeFileSync(path.join(cwd, 'a.ts'), 'export const value = 1;\n');

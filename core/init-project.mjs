@@ -396,10 +396,10 @@ elif [ -f "$HOME/.gemini/config/plugins/aegis/bin/aegis.mjs" ]; then
 elif [ -f "$repo_root/bin/aegis.mjs" ]; then
   exec node "$repo_root/bin/aegis.mjs" ${cliInvocation}
 elif [ "\${CI:-}" = "true" ] || [ "\${CI:-}" = "1" ]; then
-  echo "[aegis] CI environment requires aegis installed (npm i -g aegis-guard or ./install.sh)" >&2
+  echo "[aegis] CI environment requires aegis installed (npm i -g aegis-guard-cli or ./install.sh)" >&2
   exit 1
 else
-  echo "[aegis] Warning: aegis CLI not found locally; run 'npm i -g aegis-guard' or './install.sh' to enable git guardrails." >&2
+  echo "[aegis] Warning: aegis CLI not found locally; run 'npm i -g aegis-guard-cli' or './install.sh' to enable git guardrails." >&2
   exit 0
 fi
 `;
