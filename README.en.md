@@ -7,7 +7,7 @@
 **Zero-Dependency, Kernel-Offline AI Coding Guardrails & Anti-Amnesia Harness for Antigravity, Claude Code, Codex, Pi Agent, DeepSeek Harness, Qwen, CodeBuddy, Kimi, Trae & 15+ Agents**
 
 <p align="center">
-  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.5.0" /></a>&nbsp;
+  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.5.1" /></a>&nbsp;
   <a href="#1-quick-start"><img src="./assets/badges/node.svg" width="84" height="20" alt="node >= 20" /></a>&nbsp;
   <a href="./package.json"><img src="./assets/badges/deps.svg" width="112" height="20" alt="runtime deps 0" /></a>&nbsp;
   <a href="#9-security-boundaries-anatomy--zero-network-audit"><img src="./assets/badges/offline.svg" width="136" height="20" alt="sandbox 100% offline" /></a>&nbsp;
@@ -52,7 +52,7 @@ irm https://raw.githubusercontent.com/sinking-ai/aegis/main/install.ps1 | iex
 **Clone, Verify & Dry-Run First (Recommended):**
 ```bash
 git clone https://github.com/sinking-ai/aegis.git && cd aegis
-npm test                                    # Runs all 21 unit, multi-agent, lifecycle & bypass tests
+npm test                                    # Run unit, multi-agent and lifecycle tests
 node ./bin/aegis.mjs doctor                 # Read-only host mount, secret & sandbox check
 node ./bin/aegis.mjs install-global --dry-run
 node ./bin/aegis.mjs install-global
@@ -80,7 +80,10 @@ Run `node /path/to/aegis/bin/aegis.mjs init` once and commit `AGENTS.md`, `serve
 git config core.hooksPath .githooks
 ```
 
-#### Option C: Independent GitHub Actions CI Enforcement
+#### Option C · Check committed PR changes in GitHub Actions
+
+`aegis check --base <ref>` checks changes from the common ancestor of the target and `HEAD` through `HEAD`. The example checks out the PR head and fetches the full history to find the common ancestor. Use `--all` for uncommitted work. It usually finds zero files in a clean checkout.
+
 ```yaml
 # .github/workflows/aegis-guardrails.yml
 name: Aegis Guardrails
@@ -91,37 +94,41 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
       - run: git clone --depth 1 https://github.com/sinking-ai/aegis.git /tmp/aegis
-      - run: node /tmp/aegis/bin/aegis.mjs check --all --no-external
+      - run: node /tmp/aegis/bin/aegis.mjs check --base "${{ github.event.pull_request.base.sha }}" --no-external
       - run: node /tmp/aegis/bin/aegis.mjs baseline --check
 ```
+
+Use `--base` in a clean checkout. It ignores untracked files and fails on pending tracked changes, an invalid reference or missing shared history. Local review stamps and test proofs cover uncommitted changes. If flags or project settings require either proof, `--base` reports an error. Validate local proofs with `--staged` before committing.
 
 </details>
 
 <details>
-<summary>Transparency: Exact host files touched by <code>install-global</code> and clean rollback via <code>uninstall-global</code></summary>
+<summary>Files affected by global installation and removal</summary>
 
 1. **Self-contained runtime**: Copies `bin/`, `core/`, `templates/` into `~/.aegis/` and exposes `~/.local/bin/aegis` (`.cmd` shim on Windows).
 2. **Google Antigravity**: Installs native plugin `~/.gemini/config/plugins/aegis/` (`plugin.json`, `hooks.json`, `rules/AGENTS.md`, `agents/code-auditor.md`, and 3 skills).
 3. **Codex CLI**: Creates `.aegis.bak` backups, appends `@.../GLOBAL_AGENTS.md` to `~/.codex/AGENTS.md`, and merges `PreToolUse / SessionStart / Stop` into `~/.codex/hooks.json`.
-4. **Claude Code**: Creates `.aegis.bak` backups, appends `@.../GLOBAL_AGENTS.md` to `~/.claude/CLAUDE.md`, installs `~/.claude/agents/code-auditor.md`, and non-destructively merges `PreToolUse / SessionStart / UserPromptSubmit / Stop` into `~/.claude/settings.json` (preserving your HUD/status hooks).
-5. **Clean uninstall**: `aegis uninstall-global` reverts all mounts and reference lines while **preserving `~/.aegis/custom/` permanently**.
+4. **Claude Code** backs up existing settings, adds a reference to `~/.claude/CLAUDE.md` and merges `PreToolUse / SessionStart / UserPromptSubmit / Stop` into `~/.claude/settings.json`.
+5. **File ownership** is recorded in `~/.aegis/managed/` for Claude Code and CodeBuddy auditors, Antigravity plugin files, host bridges and CLI launchers. Reinstalls and uninstalls update or remove only recorded, unchanged copies. Existing user files, edited copies and older installations without a record are logged as `preserved`.
+6. **Uninstall** with `aegis uninstall-global` after previewing the file list with `aegis uninstall-global --dry-run`. Your personal lessons in `~/.aegis/custom/` are preserved.
 
 </details>
 
 > [!TIP]
-> **Universal 4-Channel Matrix (15+ Global & Domestic Agents, Zero Directory Spam)**
+> **Agent integrations and coverage**
 >
 > | Channel | Covered Agents / IDEs | Enforcement Mechanism | Mount Strategy |
 > | :--- | :--- | :--- | :--- |
 > | **1. In-Process Bridges (`<0.5ms`)** | **Pi Agent (`pi-coding-agent`)**, **DeepSeek Harness (`DSH` Cordis)**, **OpenCode** | Direct ESM import of Aegis core (`tool_call` / `tools/pre-execute` / `tool.execute.before`), zero child-process overhead | Auto-detected by `install-global` + `init --adapters pi,opencode` |
-> | **2. JSON `stdin/stdout` Dialects** | **Antigravity**, **Claude Code**, **Codex CLI**, **Gemini CLI**, **Qwen Code**, **CodeBuddy**, **Qoder / Lingma**, **iFlow CLI**, **Cline** | Auto-normalizes tools & returns native JSON (`antigravity` / `claude` / `gemini` / `cline cancel+SEARCH-REPLACE`) | Non-destructive `settings.json` merge only when host exists |
+> | **2. JSON hooks** | Antigravity, Claude Code, Codex CLI, Gemini CLI, Qwen Code, CodeBuddy, iFlow and Cline | Tool and lifecycle events vary by host | Use `aegis init --adapters cline` for Cline repository hooks and `install-global` for the other hosts |
 > | **3. `Exit Code 2 + stderr`** | **Kimi Code CLI** (`~/.kimi-code/config.toml`) & generic CLI hooks | `--host exit2` writes redacted block reason to `stderr` & exits with code `2` on `PreToolUse` and `Stop` | Delimited `[[hooks]]` TOML block in `config.toml` |
-> | **4. Single-Source + Thin Pointers + Git** | **Trae**, **Comate**, **Cursor**, **Roo Code**, **Aider**, **Goose / Continue / OpenHands** | Root `AGENTS.md` single source of truth; **Aider enforces `git-commit-verify: true` + `lint-cmd`** | `aegis init --adapters auto\|all\|trae,qoder,aider,...` |
+> | **4. Repository rules and Git hooks** | Trae, Qoder, Tongyi Lingma, CodeBuddy, Comate, Cursor, Roo Code, Cline and Aider | Rule files reference the root `AGENTS.md`. Git hooks check commits. Aider also enables commit verification. | `aegis init --adapters auto\|all\|trae,qoder,aider,...` |
 
 ---
 
@@ -176,7 +183,7 @@ $ aegis task unlock
 
 ### 3.1 Multi-Protocol Anti-Bypass `PreToolUse` Firewall ([hook-router.mjs](./core/hook-router.mjs))
 
-Evaluates tool payloads from Antigravity (`edit_file`, `write_file`, `mcp_agy-fast_fast_apply_edits`, `run_command`, `mcp_agy-fast_fast_run_checks`), Claude Code / Codex / Qwen Code / CodeBuddy / Qoder / iFlow (`Edit`, `Write`, `MultiEdit`, `Bash`), Gemini CLI (`BeforeTool`), Cline (`PreToolUse` + `replace_in_file` `SEARCH/REPLACE`), and Kimi Code CLI (`exit code 2`) with **5 hardening defenses**:
+Evaluates tool payloads from Antigravity (`edit_file`, `write_file`, `mcp_agy-fast_fast_apply_edits`, `run_command`, `mcp_agy-fast_fast_run_checks`), Claude Code / Codex / Qwen Code / CodeBuddy / iFlow (`Edit`, `Write`, `MultiEdit`, `Bash`), Gemini CLI (`BeforeTool`), Cline (`PreToolUse` + `replace_in_file` `SEARCH/REPLACE`), and Kimi Code CLI (`exit code 2`) with **5 hardening defenses**:
 1. **Guardrail Self-Protection**: Prompts (`force_ask`)—or hard-denies under `AEGIS_SUBAGENT_LOCK=1`—any edit to `.guardrails.json`, `lefthook.yml`, `.githooks/`, `.git/hooks/`, `.aegis/baseline.json`, `.claude/settings.json`, `.codex/hooks.json`, or `.github/workflows/`; blocks `SKIP=...`, `git -c core.hooksPath=...`, and shell deletion of hooks.
 2. **Symlink Traversal Resolution**: Resolves symlinks via `realpathSync` / `readlinkSync` (including dangling links and uncreated leaf paths) before checking `frozenPaths` and `taskScope`.
 3. **Shell Write Side-Door Defense**: Extracts write targets from `>`, `>>`, `tee`, `sed -i` / `perl -i`, `cp`, and `mv` (safely ignoring `>=`, `=>`, `/dev/null`) and validates them against freeze locks, copies, guardrail configs, and `taskScope`.
@@ -228,15 +235,15 @@ Stops context drift across **fresh windows**, **pre-existing legacy conversation
 - **`SessionStart` Startup Capsule (`<= 1.5 KB`)**: Injects filled-in canonical components & `L1` commands from `AGENTS.md` (skipping `<todo>` placeholders), `.guardrails.json` boundaries, active `aegis task` locks, `.aegis-handoff` state, and top context-matched lessons (filtered by `projectScope` and ranked via `--paths`, `--tags`, active locks/dirty files, and user prompt keywords) right at Turn 0.
 - **Stateful `PreInvocation` / `UserPromptSubmit` Pulse**: Tracks per-conversation invocation/step state in `.git/.aegis-sessions/`. Leaves normal short turns untouched (**0 token overhead**, preserving prompt cache) while automatically firing when: (1) an uninitialized historical chat wakes up, (2) context compaction shrinks `initialNumSteps`, (3) `task lock` or `handoff` changes, or (4) every `12` invocations / `40` steps.
 - **Loop-Proof `Stop` Completion Gate**: Scans tracked and **untracked new files** on turn end; blocks delivery (`decision: "continue"` / `"block"`) if violations or missing `requireVerifiedTest` proof remain, while immediately allowing pure Q&A sessions, `continuationActive: true` / `stop_hook_active: true`, and `USER_CANCELED`.
-- **`aegis handoff` Capsule**: Saves redacted branch/dirty/lock/next-step state inside `.git/.aegis-handoff.*` (zero `git status` clutter, optional `--shared` `.aegis/HANDOFF.md`) for seamless window switches and `/compact` transitions.
+- **Handoffs** are saved in `.git/.aegis-handoff.*`. Run `aegis handoff save --shared` to also write `.aegis/HANDOFF.md`. Once committed, a fresh clone can restore the original branch, summary, completed items, next steps and notes. A valid local JSON handoff takes precedence.
 
 ### 3.8 Universal 4-Channel Multi-Agent Adapters ([agent-adapters.mjs](./core/agent-adapters.mjs))
 
 Covers 15+ international and Chinese AI coding agents through four zero-bloat channels without duplicating standards or polluting clean machines:
-- **1. 5-Dialect JSON Hook Router**: `--protocol auto|antigravity|claude|gemini|cline` normalizes file-write tools, shell commands, and `SEARCH/REPLACE` diffs.
+- **1. 5-Dialect JSON Hook Router**: `--host antigravity|claude|gemini|cline` normalizes file-write tools, shell commands, and `SEARCH/REPLACE` diffs.
 - **2. In-Process `< 0.5 ms` Native Bridges**: `createPiExtension` (Pi Agent `pi-coding-agent`), `createDshPlugin` (DeepSeek Harness `DSH` Cordis `tools/pre-execute`), and `createOpenCodePlugin` (OpenCode `tool.execute.before` + `session.*`) block violations directly in-process.
-- **3. POSIX `stderr` + `Exit Code 2` Channel**: `--protocol exit2` integrates Kimi Code CLI and custom shell harness wrappers.
-- **4. Single-Source Repo `AGENTS.md` Thin Pointers + `.aider.conf.yml` / `.githooks`**: `aegis init --adapters auto` emits lean pointers for Trae, Qoder, Tongyi Lingma, CodeBuddy, Comate, Cursor, Windsurf, Cline, Roo Code, and Aider without duplicating the rule body.
+- **3. POSIX `stderr` + `Exit Code 2` Channel**: `--host exit2` integrates Kimi Code CLI and custom shell harness wrappers.
+- **4. Single-Source Repo `AGENTS.md` Thin Pointers + `.aider.conf.yml` / `.githooks`**: `aegis init --adapters auto` emits lean pointers for Trae, Qoder, Tongyi Lingma, CodeBuddy, Comate, Cursor, Cline, Roo Code, and Aider without duplicating the rule body.
 
 ---
 
@@ -294,13 +301,13 @@ aegis learn promote L-xxxxxxxx             # Promote to ~/.aegis/custom/ across 
 
 | Command | Flags | Purpose |
 | :--- | :--- | :--- |
-| `aegis install-global` | `--targets auto\|all\|<list>`, `--dry-run`, `--home <dir>` | Sniff installed hosts (zero spam), install runtime & keep `~/.aegis/custom/` |
-| `aegis uninstall-global` | `--dry-run`, `--home <dir>` | Cleanly remove all global mounts & bridges while keeping `~/.aegis/custom/` |
+| `aegis install-global` | `--targets auto\|all\|<list>`, `--dry-run`, `--home <dir>` | Auto mode sets up Antigravity, Claude Code and Codex and detects other hosts. Use `--targets codex` for Codex alone |
+| `aegis uninstall-global` | `--dry-run`, `--home <dir>` | Remove hooks and managed extensions while preserving personal lessons and custom auditor files |
 | `aegis init` | `--scope auto\|backend\|frontend\|fullstack`, `--adapters auto\|all\|none\|<list>` | Scaffold scoped `AGENTS.md`, portable git hooks & optional IDE pointers (incl. Aider `git-commit-verify: true`) |
 | `aegis task` | `lock --allow --forbid --name`, `status`, `unlock`, `verify -- <cmd>` | Dynamic allowlist locks & diff-bound test verification proof |
 | `aegis handoff` | `save [--summary --done --next --notes --shared]`, `show [--json]`, `clear` | Save/load/clear redacted cross-window progress capsules |
 | `aegis baseline` | `--save [--force]`, `--shrink`, `--check`, `--json` | Brownfield debt baseline ratchet (shrink-only) |
-| `aegis check` | `--staged` / `--all`, `--strict-stamp`, `--require-test`, `--no-external` | Full static, arch, cycle, redacted secret & offline scanner gate (`--all` scans untracked files) |
+| `aegis check` | `--staged` / `--all` / `--base <ref>`, `--strict-warnings`, `--strict-stamp`, `--require-test`, `--no-external` | Check the index by default, local changes including untracked files with `--all`, or committed changes from the common ancestor through `HEAD` with `--base` |
 | `aegis check-commit` | `--file <path>` / `--message <text>` | Validate `<type>(<scope>): <subject>`, anti-slop & `refactor+fix` split |
 | `aegis review` | `--packet`, `--stamp [--require-test]`, `--verify-stamp` | Build anti-injection packet & issue/verify SHA-256 review stamp |
 | `aegis learn` | `add [--forbid --pair --freeze --paths --tags]`, `match`, `list`, `promote <id>`, `remove <id>` | Project & global self-evolution with 5D context matching |
@@ -322,6 +329,8 @@ aegis learn promote L-xxxxxxxx             # Promote to ~/.aegis/custom/ across 
 | `lifecycle` | `{ sessionStart, pulseRefresher, stopGate, pulseEveryInvocations: 12, pulseEverySteps: 40, maxCapsuleBytes: 1500 }` | Configure startup capsule, drift/compaction re-anchoring, and completion `Stop` gate |
 
 **Environment Variables:** `AEGIS_HOME`, `AEGIS_READONLY=1`, `AEGIS_ALLOWED_PATHS`, `AEGIS_FORBIDDEN_PATHS`, `AEGIS_TASK_NAME`, `AEGIS_SUBAGENT_LOCK=1`.
+
+When a file lock and a process allowlist are both active, paths must satisfy both. A process allowing `src` still respects a file lock limited to `src/orders`. Exclusions from both lists apply. Overlapping wildcard rules are displayed with `∩`.
 
 **ESM API:** `import { evaluatePreToolHook, evaluateSessionStartHook, evaluatePulseHook, evaluateStopHook, createPiExtension, createDshPlugin, createOpenCodePlugin, saveHandoff, runGuardrailsCheck, scanArchitectureContent, detectCircularDependencies, saveBaseline, shrinkBaseline, redactSecrets, lockTaskScope, recordTaskVerification, writeReviewStamp } from 'aegis-guard';`
 
@@ -384,20 +393,21 @@ aegis/
 │   ├── review-pack.mjs                # Anti-injection review packet & SHA-256 stamp issuer/verifier
 │   ├── learn.mjs                      # Dual-layer self-evolution store (project .aegis/ + ~/.aegis/custom/)
 │   ├── init-project.mjs               # Scoped stack detector, subdir isolation & portable git hooks
-│   ├── install-global.mjs             # Non-destructive multi-host installer/uninstaller
+│   ├── install-global.mjs             # Host installation, configuration merging and removal
+│   ├── managed-files.mjs              # Ownership records for generated host files
 │   └── doctor.mjs                     # Read-only host mount, redacted secret & sandbox auditor
 ├── templates/ & assets/               # Domain standards, adapters, local SVG badges, showcases & diagrams
 ├── plugin.json & hooks.json           # Native Antigravity plugin manifest & hook descriptor
 ├── rules/ & agents/ & skills/         # Global rules, physically read-only code-auditor & 3 skills
-└── test/                              # 24 end-to-end, multi-agent, anti-amnesia & bypass test suites
-    ├── aegis.test.mjs                 # Core hook, arch, secret, baseline & bypass test suites (15)
-    ├── multi-agent.test.mjs           # 5-dialect hooks, Pi/DSH/OpenCode bridges & IDE adapters (3)
-    ├── session-memory.test.mjs        # SessionStart, drift pulse, Stop gate & handoff tests (3)
-    └── deep-edge-cases.test.mjs       # Baseline ceiling, subdir alignment & 5D memory matching (3)
+└── test/                              # Integration and regression tests
+    ├── aegis.test.mjs                 # Core hooks, task scopes, architecture, secrets and baselines
+    ├── multi-agent.test.mjs           # Host protocols, bridges, installation and removal
+    ├── session-memory.test.mjs        # Session lifecycle and local and shared handoffs
+    └── deep-edge-cases.test.mjs       # Commit ranges, baselines, subdirectories and memory matching
 ```
 
 ```bash
-npm test                                       # 24/24 unit, multi-agent, lifecycle & edge-case suites
+npm test                                       # Run the full test suite
 node ./bin/aegis.mjs check --all --no-external # Dogfood static gate check
 node ./bin/aegis.mjs doctor                    # Host audit
 npm pack --dry-run                             # Verify zero-dep tarball contents

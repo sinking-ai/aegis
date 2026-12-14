@@ -7,7 +7,7 @@
 **面向 Google Antigravity、Claude Code、Codex CLI、Pi Agent、DeepSeek Harness 及阿里 Qwen / 腾讯 CodeBuddy / Kimi / Trae / Qoder 等国内外 15+ AI 编程工具的零依赖离线工程护栏**
 
 <p align="center">
-  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.5.0" /></a>&nbsp;
+  <a href="./package.json"><img src="./assets/badges/version.svg" width="98" height="20" alt="version v1.5.1" /></a>&nbsp;
   <a href="#一快速开始"><img src="./assets/badges/node.svg" width="84" height="20" alt="node >= 20" /></a>&nbsp;
   <a href="./package.json"><img src="./assets/badges/deps.svg" width="112" height="20" alt="runtime deps 0" /></a>&nbsp;
   <a href="#九安全边界与零外联自证"><img src="./assets/badges/offline.svg" width="136" height="20" alt="sandbox 100% offline" /></a>&nbsp;
@@ -52,7 +52,7 @@ irm https://raw.githubusercontent.com/sinking-ai/aegis/main/install.ps1 | iex
 **源码克隆 & 先预览后挂载（推荐工程团队审阅后再装）：**
 ```bash
 git clone https://github.com/sinking-ai/aegis.git && cd aegis
-npm test                                    # 跑一遍 21 组内置单元、多宿主与防失忆生命周期测试
+npm test                                    # 运行单元、多宿主和生命周期回归测试
 node ./bin/aegis.mjs doctor                 # 只读巡检本机三端配置、密钥风险与沙盒就绪度
 node ./bin/aegis.mjs install-global --dry-run
 node ./bin/aegis.mjs install-global
@@ -86,7 +86,10 @@ git clone https://github.com/sinking-ai/aegis.git ~/.gemini/config/plugins/aegis
 git config core.hooksPath .githooks
 ```
 
-#### 方式 C：在 GitHub Actions CI 流水线中做不可绕过的远端兜底
+#### 方式 C · 在 GitHub Actions 中检查 PR 的已提交变更
+
+`aegis check --base <ref>` 比较目标分支与 `HEAD` 的共同祖先到 `HEAD` 的变更。以下示例检出 PR 的源提交，并获取完整历史以计算分叉点。`--all` 用于本地未提交的改动，在干净的检出目录中通常会检查 0 个文件。
+
 ```yaml
 # .github/workflows/aegis-guardrails.yml
 name: Aegis Guardrails
@@ -97,37 +100,41 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
       - run: git clone --depth 1 https://github.com/sinking-ai/aegis.git /tmp/aegis
-      - run: node /tmp/aegis/bin/aegis.mjs check --all --no-external
+      - run: node /tmp/aegis/bin/aegis.mjs check --base "${{ github.event.pull_request.base.sha }}" --no-external
       - run: node /tmp/aegis/bin/aegis.mjs baseline --check
 ```
+
+请在干净的检出目录中运行 `--base`。它忽略未跟踪文件，已跟踪文件有未提交修改、引用无效或找不到共同祖先时会报错。审查印章和测试凭据仅绑定本地改动，不能用于验证提交范围。若通过参数或项目配置强制要求这两项中的任一项，`--base` 会报错。请在提交前用 `--staged` 完成本地凭据校验。
 
 </details>
 
 <details>
-<summary>安全透明：<code>install-global</code> 究竟写入了哪些路径？如何一键无损卸载还原？</summary>
+<summary>全局安装与卸载会改动哪些文件</summary>
 
 1. **自包含 CLI 运行时**：将 `bin/`、`core/`、`templates/` 复制到 `~/.aegis/`，并在 `~/.local/bin/aegis`（Windows 为 `.cmd` shim）创建可执行入口；
 2. **Google Antigravity**：生成 `~/.gemini/config/plugins/aegis/`（含 `plugin.json`、`hooks.json`、`rules/AGENTS.md`、`agents/code-auditor.md` 与三大技能）；
 3. **Codex CLI**：先备份 `.aegis.bak`，再向 `~/.codex/AGENTS.md` 追加 `@.../GLOBAL_AGENTS.md` 引用、向 `~/.codex/hooks.json` 合并 `PreToolUse / SessionStart / Stop`（若原本 `model_reasoning_effort = "low"` 会提示/对齐到 `"high"`）；
-4. **Claude Code**：先备份 `.aegis.bak`，再向 `~/.claude/CLAUDE.md` 追加规则引用、安装 `~/.claude/agents/code-auditor.md`，并向 `~/.claude/settings.json` 无损合并 `PreToolUse / SessionStart / UserPromptSubmit / Stop`（**完整保留你原有的状态栏与 HUD 钩子**）；
-5. **一键无损卸载**：运行 `aegis uninstall-global` 自动移除上述所有挂载项与引用行，并**永久保留 `~/.aegis/custom/` 下你个人沉淀的历史经验规则**。
+4. **Claude Code** 会备份已有配置，向 `~/.claude/CLAUDE.md` 添加规则引用，并将 `PreToolUse / SessionStart / UserPromptSubmit / Stop` 合并到 `~/.claude/settings.json`。
+5. **文件归属**记录在 `~/.aegis/managed/`。对于 Claude Code 和 CodeBuddy 的审查代理、Antigravity 插件文件、扩展脚本及命令入口，重装和卸载只更新或删除有记录且内容未变的副本。用户自建、手动修改以及旧版未记录归属的文件会保留，并在日志中显示 `preserved`。
+6. **卸载**可先运行 `aegis uninstall-global --dry-run` 查看清单，再运行 `aegis uninstall-global` 移除挂载。个人经验库 `~/.aegis/custom/` 会保留。
 
 </details>
 
 > [!TIP]
-> **全生态 4 通道矩阵（覆盖国内外 15+ 编程 Agent，按需嗅探零垃圾目录）**
+> **Agent 接入方式与支持范围**
 >
 > | 适配通道 | 覆盖的国内外 Agent / IDE | 拦截与防失忆机制 | 挂载方式 |
 > | :--- | :--- | :--- | :--- |
 > | **通道 1：进程内直连 (`<0.5ms`)** | **Pi Agent (`pi-coding-agent`)**、**DeepSeek Harness (`DSH` Cordis)**、**OpenCode** | 直接 `import` 内存校验，零子进程开销（拦截 `tool_call` / `tools/pre-execute` / `tool.execute.before`） | `install-global` 自动嗅探 + `init --adapters pi,opencode` |
-> | **通道 2：标准 JSON Hook (`stdin/stdout`)** | **Antigravity**、**Claude Code**、**Codex CLI**、**Gemini CLI**、**阿里 Qwen Code**、**腾讯 CodeBuddy**、**通义灵码 / Qoder**、**心流 iFlow**、**Cline** | 5 种返回方言自适应（`antigravity` / `claude` / `gemini BeforeTool/AfterAgent` / `cline cancel+SEARCH-REPLACE`） | `install-global` 仅对已装宿主无损合并 `settings.json` |
+> | **通道 2 · JSON Hook** | Antigravity、Claude Code、Codex CLI、Gemini CLI、Qwen Code、CodeBuddy、iFlow、Cline | 按宿主协议处理工具事件，支持的会话事件因宿主而异 | Cline 使用 `aegis init --adapters cline` 生成仓库钩子，其余通过 `install-global` 接入 |
 > | **通道 3：`Exit Code 2 + stderr`** | **月之暗面 Kimi Code CLI** (`~/.kimi-code/config.toml`) 及通用 CLI 钩子 | `--host exit2` 拦截写盘与 `Stop` 交差，退敏写入 `stderr` 并以退出码 `2` 硬阻断 | `install-global` 自动写入定界 `[[hooks]]` 区块 |
-> | **通道 4：单一事实源 + 薄指针 + Git 兜底** | **字节 Trae**、**文心快码 Comate**、**Cursor**、**Roo Code**、**Aider**、**Goose / Continue / OpenHands** | `AGENTS.md` 正文唯一事实源 + 目录隔离；**Aider 强制锁死 `git-commit-verify: true`** 防跳钩子 | `aegis init --adapters auto\|all\|trae,qoder,aider,...` |
+> | **通道 4 · 仓库规则与 Git 钩子** | Trae、Qoder、通义灵码、CodeBuddy、Comate、Cursor、Roo Code、Cline、Aider | 规则文件引用根目录 `AGENTS.md`，提交时通过 Git 钩子检查。Aider 额外启用提交校验 | `aegis init --adapters auto\|all\|trae,qoder,aider,...` |
 
 ---
 
@@ -186,7 +193,7 @@ $ aegis task unlock
 
 ### 3.1 多协议 `PreToolUse` 写前抗绕过防火墙（[hook-router.mjs](./core/hook-router.mjs)）
 
-单一 `stdin -> stdout` 引擎同时识别 **Google Antigravity**（`edit_file`、`write_file`、`mcp_agy-fast_fast_apply_edits`、`call_mcp_tool`、`run_command`、`mcp_agy-fast_fast_run_checks`）、**Claude Code / Codex / Qwen Code / CodeBuddy / Qoder / iFlow**（`Edit`、`Write`、`MultiEdit`、`Bash`）、**Gemini CLI**（`BeforeTool`）、**Cline**（`PreToolUse` + `replace_in_file` `SEARCH/REPLACE`）与 **Kimi Code CLI**（`exit code 2`）协议格式，并内置 **5 重抗绕过防御**（专门针对真实开源护栏的常见漏洞设计）：
+单一 `stdin -> stdout` 引擎同时识别 **Google Antigravity**（`edit_file`、`write_file`、`mcp_agy-fast_fast_apply_edits`、`call_mcp_tool`、`run_command`、`mcp_agy-fast_fast_run_checks`）、**Claude Code / Codex / Qwen Code / CodeBuddy / iFlow**（`Edit`、`Write`、`MultiEdit`、`Bash`）、**Gemini CLI**（`BeforeTool`）、**Cline**（`PreToolUse` + `replace_in_file` `SEARCH/REPLACE`）与 **Kimi Code CLI**（`exit code 2`）协议格式，并内置 **5 重抗绕过防御**（专门针对真实开源护栏的常见漏洞设计）：
 
 1. **护栏自保护（Protect the Protection Layer）**：修改 `.guardrails.json`、`lefthook.yml`、`.githooks/`、`.git/hooks/`、`.aegis/baseline.json`、`hooks.json`、`.claude/settings.json`、`.codex/hooks.json`、`.github/workflows/` 时强制弹窗人工审批（`force_ask`），若处于 `AEGIS_SUBAGENT_LOCK=1` 或只读模式下直接 `deny`；Shell 删改上述文件或运行 `SKIP=...` / `git -c core.hooksPath=...` 直接硬拦截。
 2. **软链真实路径穿透（Symlink Traversal Defense）**：即使目标文件尚未创建或为悬空软链，也会回溯 `fs.realpathSync` / `fs.lstatSync` + `fs.readlinkSync` 解析真实磁盘路径——堵死“在白名单目录放一个指向 `legacy/` 的软链绕过写检查”的后门。
@@ -255,15 +262,15 @@ $ aegis task unlock
 - **`SessionStart` 新窗口第 0 秒唤醒**：自动扫描当前仓库 `AGENTS.md`（自动过滤 `<填写...>` 未填占位符，提取真实唯一标准件与 `L1` 命令）、`.guardrails.json` 边界、激活中的 `aegis task` 锁单、`.aegis-handoff` 跨窗口断点，以及经 **五维上下文精准匹配**（按 `projectScope` 防前后端串味 + `--paths`/`--tags` 亲和度 + 提问词与任务锁目录实时相关性打分）筛出的高密度个人/项目踩坑（严格截断在 `<= 1.5 KB` UTF-8 预算内），作为高优先级系统上下文主动喂给模型。
 - **`PreInvocation` / `UserPromptSubmit` 低频脉冲重锚**：按 `conversationId` / `session_id` 在 `.git/.aegis-sessions/` 追踪步数——Turn 1 `SessionStart` 后绝不重复注入、常规短轮次保持 **0 注入**（保护 Prefix Cache 不碎）；仅在 **历史老对话首次发言**、**发生上下文压缩（`initialNumSteps` 回落或 `/compact`）**、**外部变更了任务锁/交接单** 或 **连续满 `>= 12` 轮（`>= 40` 步）** 时，脉冲重锚一段约 `850 B` 的迷你防忘提示。
 - **`Stop` 完工防漏检门禁**：模型准备停手交付时毫秒级校验工作区（含 **尚未 `git add` 的未跟踪新建文件**）：若本轮确实改过代码且存在红线违规或缺失 `requireVerifiedTest` 实测凭据，物理返回 `decision: "continue"`（Claude Code 返回 `"block"`）逼回循环补测修复；纯问答未改代码、`continuationActive: true` / `stop_hook_active: true` 或 `USER_CANCELED` 立即放行，绝不误伤、绝不死循环。
-- **`aegis handoff` 跨窗口进度胶囊**：运行 `aegis handoff save --summary "..." --done "..." --next "..."` 将分支、脏文件快照、任务锁、测试凭据与脱敏后（`****[REDACTED]`）的交接计划写入 `.git/.aegis-handoff.*`（零工作区 `git status` 污染；可选 `--shared` 同步写入 `.aegis/HANDOFF.md`），新窗口或压缩恢复后无缝衔接。
+- **交接进度**可用 `aegis handoff save --summary "..." --done "..." --next "..."` 保存到 `.git/.aegis-handoff.*`。加上 `--shared` 会另写 `.aegis/HANDOFF.md`。提交这份文件后，新克隆的仓库可以从中恢复原分支、摘要、已完成项、下一步及备注。若本地 JSON 可用，优先使用本地进度。
 
 ### 3.8 国内外 15+ Agent 四通道通用适配器（[agent-adapters.mjs](./core/agent-adapters.mjs)）
 
 用四条零膨胀通道覆盖主流国内外 Agent，不重复拷贝规范正文、不在未装工具的机器上乱建目录：
-- **① 多方言 JSON Hook CLI**：`--protocol auto|antigravity|claude|gemini|cline` 自动归一化写工具与 `SEARCH/REPLACE` 增量块。
+- **① 多方言 JSON Hook CLI**：`--host antigravity|claude|gemini|cline` 自动归一化写工具与 `SEARCH/REPLACE` 增量块。
 - **② 进程内 `< 0.5 ms` 原生插件桥**：提供 `createPiExtension`（Pi Agent `pi-coding-agent`）、`createDshPlugin`（DeepSeek Harness `DSH` Cordis `tools/pre-execute`）与 `createOpenCodePlugin`（OpenCode `tool.execute.before` + `session.*`），无需每次起子进程即可完成物理拦截。
-- **③ POSIX `stderr` + `Exit Code 2` 通道**：`--protocol exit2` 适配 Kimi Code CLI 及自定义 Shell Harness 包装脚本。
-- **④ 仓内单源 `AGENTS.md` 薄指针 + `.aider.conf.yml` / `.githooks`**：`aegis init --adapters auto` 按需为 Trae、Qoder、通义灵码、腾讯 CodeBuddy、百度 Comate、Cursor、Windsurf、Cline、Roo Code、Aider 生成薄指针，始终以根 `AGENTS.md` 为唯一真相源。
+- **③ POSIX `stderr` + `Exit Code 2` 通道**：`--host exit2` 适配 Kimi Code CLI 及自定义 Shell Harness 包装脚本。
+- **④ 仓内单源 `AGENTS.md` 薄指针 + `.aider.conf.yml` / `.githooks`**：`aegis init --adapters auto` 按需为 Trae、Qoder、通义灵码、腾讯 CodeBuddy、百度 Comate、Cursor、Cline、Roo Code、Aider 生成薄指针，始终以根 `AGENTS.md` 为唯一真相源。
 
 ---
 
@@ -359,13 +366,13 @@ aegis learn list
 
 | 命令与子命令 | 关键参数 | 说明 |
 | :--- | :--- | :--- |
-| `aegis install-global` | `--targets auto\|all\|<list>` `--dry-run` `--home <dir>` | 智能嗅探本机已装国内外 Agent（仅对存在宿主无损挂载，永久保留 `~/.aegis/custom/`） |
-| `aegis uninstall-global` | `--dry-run` `--home <dir>` | 干净撤回全生态宿主挂载与托管扩展，**永久保留 `~/.aegis/custom/`** |
+| `aegis install-global` | `--targets auto\|all\|<list>` `--dry-run` `--home <dir>` | 默认配置 Antigravity、Claude Code 和 Codex，其他宿主按检测结果接入。可用 `--targets codex` 限定目标 |
+| `aegis uninstall-global` | `--dry-run` `--home <dir>` | 移除挂载与托管扩展，保留个人经验库和用户维护的审查代理文件 |
 | `aegis init` | `--scope auto\|backend\|frontend\|fullstack` `--adapters auto\|all\|none\|<list>` `--force` | 按端纯净裁剪 `AGENTS.md`、`.guardrails.json`、AST 与 `.githooks/*`（可按需生成 Trae/Qoder/灵码/CodeBuddy/Comate/Cline/Aider/Pi/OpenCode 薄指针） |
 | `aegis task` | `lock --allow --forbid --name` · `status` · `unlock` · `verify -- <cmd>` | 动态白名单写前锁 + `.git/.aegis-verify.json` Diff 绑定实测凭据 |
 | `aegis handoff` | `save [--summary --done --next --notes --shared]` · `show [--json]` · `clear` | 保存/查看/清理跨窗口与压缩恢复进度胶囊（自动脱敏密钥） |
 | `aegis baseline` | `--save [--force]` · `--shrink` · `--check` `--json` | 存量历史债务基线棘轮（只准缩减不准膨胀） |
-| `aegis check` | `--staged` / `--all` `--strict-warnings` `--strict-stamp` `--require-test` `--no-external` | 核心全端/架构/密钥/任务锁检查（`--all` 覆盖未跟踪新文件） |
+| `aegis check` | `--staged` / `--all` / `--base <ref>` · `--strict-warnings` `--strict-stamp` `--require-test` `--no-external` | 默认检查暂存区。`--all` 检查本地改动及未跟踪文件。`--base` 检查从共同祖先到 `HEAD` 的已提交变更 |
 | `aegis check-commit` | `--file <path>` / `--message <text>` | `<type>(<scope>): <subject>` 格式 + 反水词 + `refactor+fix` 混提校验 |
 | `aegis review` | `--packet` · `--stamp [--require-test]` · `--verify-stamp` `--reviewer` | 打包只读审查上下文、签发/验证 Diff SHA-256 防篡改印章 |
 | `aegis learn` | `add [--forbid --pair --freeze --paths --tags --domain --project\|--global]` · `match` · `list` · `promote <id>` · `remove <id>` | 双层自进化经验库（五维精准匹配召回 + 自动防宽泛正则爆炸与防 `.aegis/` 自锁） |
@@ -438,7 +445,7 @@ aegis learn list
 | :--- | :--- |
 | `AEGIS_HOME` | 覆盖全局经验与运行目录基路径（默认 `os.homedir()`） |
 | `AEGIS_READONLY=1` | 强制将 `PreToolUse` 锁定为物理只读模式（拦截一切编辑与变更工作区命令） |
-| `AEGIS_ALLOWED_PATHS` / `AEGIS_FORBIDDEN_PATHS` / `AEGIS_TASK_NAME` | 仅限进程作用域的白名单收窄（与文件锁取交集，绝不允许越权放宽） |
+| `AEGIS_ALLOWED_PATHS` / `AEGIS_FORBIDDEN_PATHS` / `AEGIS_TASK_NAME` | 进程与文件锁的允许范围取交集，禁区取并集。若文件锁允许 `src/orders`、进程允许 `src`，仍只能写入 `src/orders`。交叉通配规则以 `∩` 展示 |
 | `AEGIS_SUBAGENT_LOCK=1` | 禁止子代理私自运行 `aegis task lock/unlock` 或修改 `.guardrails.json` / 钩子配置 |
 
 **Node.js (ESM) 编程接口：**
@@ -547,7 +554,8 @@ aegis/
 │   ├── review-pack.mjs                #   ├── [审查印章] 生成防注入审查包 + 签发/校验 SHA-256 印章 (.git/.aegis-stamp)
 │   ├── learn.mjs                      #   ├── [自进化库] 项目与个人全局双层沉淀（软经验转 0-Token 物理拦截）
 │   ├── init-project.mjs               #   ├── [分端接入] 自动嗅探 backend/frontend/fullstack，生成适配卡与隔离子目录卡
-│   ├── install-global.mjs             #   ├── [全局挂载] 无损备份宿主配置并安全卸载（永久保留 ~/.aegis/custom/）
+│   ├── install-global.mjs             #   ├── [全局挂载] 安装、合并与移除宿主配置
+│   ├── managed-files.mjs              #   ├── [文件归属] 记录生成文件的哈希，保留用户自行修改的副本
 │   └── doctor.mjs                     #   └── [安全巡检] 只读检查三端挂载、12 类密钥脱敏风险与断网沙盒就绪度
 ├── templates/                         # 【跨项目标准库】
 │   ├── ENGINEERING_STANDARD.md        #   ├── 完整《全栈研发、多端协同、分级验收与独立 AI 审查通用规范》手册
@@ -557,16 +565,16 @@ aegis/
 ├── assets/                            # 【离线视觉资产】本地 SVG Logo、徽章、对比图与系统架构全景图
 ├── plugin.json & hooks.json           # 【原生插件壳】Antigravity 开箱挂载描述
 ├── rules/ & agents/ & skills/         # 【原生插件资产】全局规则、code-auditor 审查官及三大技能
-└── test/                              # 【全链路自测】24 组集成、多宿主、防失忆、深层边界与对抗绕过测试套件
-    ├── aegis.test.mjs                 #   ├── 15 组核心拦截、架构、脱敏密钥、基线与抗绕过测试套件
-    ├── session-memory.test.mjs        #   ├── 3 组防失忆生命周期钩子与跨窗口交接测试套件
-    ├── multi-agent.test.mjs           #   ├── 3 组国内外 15+ Agent 协议与进程内扩展测试套件
-    └── deep-edge-cases.test.mjs       #   └── 3 组基线天花板、Monorepo 子目录对齐与五维精准记忆匹配套件
+└── test/                              # 集成与回归测试
+    ├── aegis.test.mjs                 #   ├── 核心规则、任务范围、架构、密钥与基线
+    ├── session-memory.test.mjs        #   ├── 会话生命周期与本地、共享交接
+    ├── multi-agent.test.mjs           #   ├── 多宿主协议、进程内扩展、安装与卸载
+    └── deep-edge-cases.test.mjs       #   └── 提交范围、基线、Monorepo 子目录与记忆匹配
 ```
 
 **2 分钟本地自测与离线审计：**
 ```bash
-npm test                                               # 跑通 24 组单元、多宿主与防失忆生命周期测试
+npm test                                               # 运行完整测试集
 node ./bin/aegis.mjs check --all --no-external         # Dogfood 自我门禁巡检
 node ./bin/aegis.mjs doctor                            # 只读宿主机状态与脱敏扫描
 npm pack --dry-run                                     # 核验零运行时依赖打包产物

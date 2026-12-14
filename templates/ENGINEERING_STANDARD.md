@@ -698,10 +698,10 @@ exec "$@"
 ```mermaid
 flowchart TD
     CORE["aegis 本地零依赖 CLI 内核 (断网沙盒 + 多方言 Hook + 防失忆胶囊 + 架构/密钥门禁)"]
-    CORE --> CH1["通道 1: 多方言 JSON Hook CLI (Antigravity / Claude / Codex / Gemini / Qwen / CodeBuddy / Qoder / Cline)"]
+    CORE --> CH1["通道 1: 多方言 JSON Hook CLI (Antigravity / Claude / Codex / Gemini / Qwen / CodeBuddy / iFlow / Cline)"]
     CORE --> CH2["通道 2: 进程内 <0.5ms 原生扩展桥 (Pi Agent / DeepSeek Harness Cordis / OpenCode)"]
     CORE --> CH3["通道 3: Exit-Code-2 协议 (Kimi Code CLI / 自定义 Agent Harness)"]
-    CORE --> CH4["通道 4: 仓内单源 AGENTS.md 薄指针 + .githooks (Trae / 灵码 / Comate / Cursor / Aider / CI)"]
+    CORE --> CH4["通道 4: 仓内单源 AGENTS.md 薄指针 + .githooks (Trae / Qoder / 灵码 / Comate / Cursor / Aider / CI)"]
 ```
 
 ### 11.3 目录结构设计（一处源码，全端共享）
@@ -743,14 +743,15 @@ flowchart TD
 
 | 命令 | 谁来触发 | 核心动作与解决的痛点 |
 | :--- | :--- | :--- |
-| **`aegis install-global [--targets auto\|all]`** | 你在本机执行 1 次 | 智能嗅探本机已安装 Agent（装谁挂谁，绝不乱建空目录）：同步挂载 `Antigravity`、`Codex`、`Claude Code`、`Gemini CLI`、`Qwen Code`、`CodeBuddy`、`iFlow`、`Kimi CLI`、`Pi Agent`、`OpenCode`、`DeepSeek Harness`（完整保留 `~/.aegis/custom/`）。 |
+| **`aegis install-global [--targets auto\|all]`** | 在本机安装时 | 默认配置 Antigravity、Claude Code、Codex，并按检测结果接入其他宿主。用 `--targets` 指定目标，用 `--dry-run` 预览改动。 |
 | **`aegis init [--scope ...] [--adapters ...]`** | 进入任意新/老项目时执行 | 自动嗅探项目形态与仓内已用 IDE/CLI，按端纯净剪裁 `AGENTS.md`、`.guardrails.json`、AST 与 `.githooks/*`（可按需生成 Trae/Qoder/灵码/CodeBuddy/Comate/Cursor/Cline/Aider/Pi/OpenCode 薄指针，绝不重复拷贝规范正文）。 |
-| **`aegis check [--staged]`** | Agent 完工前 & `pre-commit` | 按 `projectScope` 运行 `0` 依赖分端红线引擎（通用冲突/断点/密钥 + 后端/前端分端规则 + 已沉淀 `0-Token` 红线），并在内核断网沙盒里并行调度本机已装的 `gitleaks`、`ast-grep`、`squawk`、`ruff`。 |
+| **`aegis check [--staged]`** | 提交前 | 默认检查暂存区。用 `--all` 检查工作区改动和未跟踪文件。 |
+| **`aegis check --base <ref>`** | PR 检查 | 获取完整提交历史并检出 PR 源提交，检查目标分支与 `HEAD` 的共同祖先到 `HEAD` 的已提交变更。 |
 | **`aegis check-commit`** | `PreToolUse` & `commit-msg` 钩子 | 物理核验 `<type>(<scope>): <subject>` 格式、标题 `<= 72` 字符、拦截 `fix bug` / `update` / `wip` 等敷衍水词，以及拦截 `refactor` 夹带 `fix` 混提。 |
 | **`aegis task lock / verify / unlock`** | 拆单开工、实测验收、提交后 | 按本次拆单 `allowed_paths` 激活 `.git/.aegis-task-scope.json` 写前物理锁（防止子代理/主代理越界改隔壁模块），并将实测通过的测试退出码与命令绑定到当前 Diff 哈希（`.git/.aegis-verify.json`）。 |
 | **`aegis handoff save / show / clear`** | 切换新窗口或 `/compact` 前 | 将当前分支、脏文件快照、任务锁、验证凭据与待办计划脱敏存入 `.git/.aegis-handoff.*`；由 `SessionStart` + `PreInvocation` 生命周期钩子在新窗/历史长对话自动续接，`Stop` 钩子核验未遗漏校验。 |
 | **`aegis baseline --save / --shrink`** | 老项目接入与清债重构后 | 将存量超长巨石与历史架构违规固化进 `.aegis/baseline.json`（老债豁免但严禁任何新增违规；清债后只能用 `--shrink` 缩减，拒绝膨胀）。 |
 | **`aegis learn [add\|match\|list\|promote\|remove]`** | 纠偏后、开窗召回或审查复盘时 | 把新踩的坑沉淀到项目级（`.aegis/`）或全局级（`~/.aegis/custom/`），支持 `--forbid`/`--paths`/`--tags` 五维上下文精准匹配，并自动同步引用到全生态已挂载宿主。 |
 | **`aegis review [--stamp]`** | 编码完成准备交付前 | 自动打包“项目适配卡 + `git diff` + 上下游调用链线索”交给独立只读 `code-auditor`；输出 `APPROVED (0 Blocker)` 时按当前暂存区 Diff 哈希在 `.git/.aegis-stamp` 盖章——开启严格模式后，**没过独立审查或审后又偷改过代码，物理禁止 `git commit`**。 |
-| **`aegis hook [pre-tool-use\|session-start\|pre-invocation\|stop]`** | 各宿主生命周期 Hook 自动触发 | 通过 `--protocol auto\|antigravity\|claude\|gemini\|cline\|exit2` 归一化执行写前拦截、启动胶囊注入、低频重锚与完工防漏检。 |
+| **`aegis hook [pre-tool-use\|session-start\|pre-invocation\|stop]`** | 各宿主生命周期 Hook 自动触发 | 通过 `--host antigravity\|claude\|gemini\|cline\|exit2` 归一化执行写前拦截、启动胶囊注入、低频重锚与完工防漏检。 |
 | **`aegis doctor`** | 日常排障与环境巡检 | 一键检查全生态 Agent 挂载配置是否漂移、本机配置有无明文密钥或高危 `npx -y @latest` 远程 MCP，并在断网沙盒内实测所有开源检查 CLI 确认 `0` 外联。 |

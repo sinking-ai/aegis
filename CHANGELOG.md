@@ -4,6 +4,15 @@ All notable changes to **Aegis (`aegis-guard`)** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] - 2026-12-14
+
+### Fixed
+- Global installs and uninstalls track generated host files by hash. User files, modified copies, older copies without ownership records and unrelated hooks in the same group are preserved. Uninstall removes individual managed Antigravity files and leaves other directory contents intact.
+- CI checks committed changes with `aegis check --base <ref>` or `runGuardrailsCheck(cwd, { base })`. Both file status and added lines use the common ancestor through HEAD. Local `--staged` and `--all` modes keep their original scope.
+- Shared handoffs restore the original branch, summary, completed work, next steps and notes in fresh clones. Local JSON still takes precedence.
+- Task paths must satisfy both the file lock and the process allowlist, including overlapping wildcard rules. Both sets of exclusions apply.
+- The Chinese and English guides now distinguish repository rules from host hooks and use the CLI's `--host` option.
+
 ## [1.5.0] - 2026-12-09 — Context-Aware 5D Memory Matching & Deep Guardrail Hardening
 
 ### Added
