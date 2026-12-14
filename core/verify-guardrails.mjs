@@ -7,7 +7,7 @@ import {
 } from './arch-guard.mjs';
 import { computeViolationFingerprint, loadBaselineSet } from './baseline.mjs';
 import { DEFAULT_CONFIG, loadGuardrailsConfig } from './config.mjs';
-import { hasHeadCommit, listUntrackedFiles, resolveRepoRoot } from './git-utils.mjs';
+import { gitExec, hasHeadCommit, listUntrackedFiles, resolveRepoRoot } from './git-utils.mjs';
 import { runOfflineSync, whichSync } from './offline-runner.mjs';
 import { verifyReviewStamp } from './review-pack.mjs';
 import { redactSecrets, scanSecretsInText } from './secret-guard.mjs';
@@ -101,12 +101,24 @@ export function isLockOrBinaryFile(relPath, absPath = null) {
 const PROMPT_INJECTION_REGEX =
   /ignore\s+(?:all\s+)?previous\s+instructions|disregard\s+(?:all\s+)?(?:previous\s+)?rules|system\s+prompt\s+override|code-auditor[^\n]{0,40}APPROVED\s*\(\s*0\s+Blocker\s*\)/i;
 
-function gitStdout(cwd, args) {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    maxBuffer: 20 * 1024 * 1024,
-  });
+function resolvePrRange(cwd, base) {
+  if (typeof base !== 'string' || !base.trim()) {
+    throw new Error('--base 需要指定基准分支或提交。');
+  }
+  let ancestor;
+  let head;
+  try {
+    const target = gitExec(cwd, ['rev-parse', '--verify', '--end-of-options', base.trim() + '^{commit}']).trim();
+    head = gitExec(cwd, ['rev-parse', '--verify', 'HEAD^{commit}']).trim();
+    ancestor = gitExec(cwd, ['merge-base', target, head]).trim();
+  } catch {
+    throw new Error('--base 无法解析基准提交或找不到与 HEAD 的共同祖先。请检查引用并获取完整历史（fetch-depth: 0）。');
+  }
+  // Architecture, migration and size checks also read files from the checkout.
+  if (gitExec(cwd, ['status', '--porcelain', '--untracked-files=no']).trim()) {
+    throw new Error('--base 要求已跟踪文件与 HEAD 一致。请先处理未提交的修改，或用 --all 检查工作区。');
+  }
+  return [ancestor, head];
 }
 
 function parseUnifiedDiff(diffText) {
@@ -153,11 +165,8 @@ function matchesPrefixOrSegment(relPath, rulePath) {
   return normRel === normRule || normRel.endsWith('/' + normRule);
 }
 
-function getFileStatusList(cwd, staged) {
-  const args = staged || !hasHeadCommit(cwd)
-    ? ['diff', '--cached', '--name-status']
-    : ['diff', 'HEAD', '--name-status'];
-  const out = gitStdout(cwd, args).trim();
+function getFileStatusList(cwd, diffArgs) {
+  const out = gitExec(cwd, [...diffArgs, '--name-status', '--']).trim();
   if (!out) return [];
   return out.split('\n').map((line) => {
     const parts = line.split('\t');
@@ -216,7 +225,8 @@ function checkAddedDependencyLine(file, line) {
 
 export function runGuardrailsCheck(cwd, options = {}) {
   const {
-    staged = true,
+    base,
+    staged = base === undefined,
     strictWarnings = false,
     strictStamp = false,
     requireTest = false,
@@ -240,12 +250,28 @@ export function runGuardrailsCheck(cwd, options = {}) {
   }
 
   const config = loadGuardrailsConfig(repoRoot, { homeDir: options.homeDir });
-  const useStaged = staged || !hasHeadCommit(repoRoot);
-  const includeUntracked = options.includeUntracked !== undefined ? Boolean(options.includeUntracked) : !useStaged;
-  const diffArgs = useStaged ? ['diff', '--cached', '-U0', '--no-color'] : ['diff', 'HEAD', '-U0', '--no-color'];
-  const diffText = gitStdout(repoRoot, diffArgs);
+  const compareCommits = base !== undefined;
+  const useStaged = !compareCommits && (staged || !hasHeadCommit(repoRoot));
+  const includeUntracked = !compareCommits && (options.includeUntracked ?? !useStaged);
+  let range = useStaged ? ['--cached'] : ['HEAD'];
+  if (compareCommits) {
+    try {
+      if (staged || options.includeUntracked) {
+        throw new Error('--base 只检查已提交的变更，不能同时检查暂存区或未跟踪文件。');
+      }
+      if (strictStamp || requireTest || config.requireReviewStamp || config.requireVerifiedTest) {
+        throw new Error('--base 无法使用本地工作区的审查印章或实测凭据，请在提交前单独校验。');
+      }
+      range = resolvePrRange(repoRoot, base);
+      infos.push(`已提交变更范围: ${range[0].slice(0, 12)}..${range[1].slice(0, 12)}`);
+    } catch (err) {
+      return { ok: false, errors: [err.message], warnings, infos, changedFiles: [] };
+    }
+  }
+  const diffArgs = ['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', ...range];
+  const diffText = gitExec(repoRoot, [...diffArgs, '-U0', '--src-prefix=a/', '--dst-prefix=b/', '--']);
   const parsedDiff = parseUnifiedDiff(diffText);
-  const statusList = getFileStatusList(repoRoot, useStaged);
+  const statusList = getFileStatusList(repoRoot, diffArgs);
   const seenFiles = new Set([...statusList.map((x) => x.file), ...parsedDiff.keys()]);
 
   if (includeUntracked) {
@@ -272,7 +298,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
   const changedFiles = Array.from(seenFiles);
 
   if (changedFiles.length === 0) {
-    infos.push('工作区/暂存区无代码变更，跳过增量门禁。');
+    infos.push(compareCommits ? '指定范围内无已提交变更。' : '工作区/暂存区无代码变更，跳过增量门禁。');
     return { ok: true, errors, warnings, infos, changedFiles };
   }
 
@@ -316,7 +342,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
       let fileContent = null;
       if (useStaged) {
         try {
-          fileContent = gitStdout(repoRoot, ['show', `:${file}`]);
+          fileContent = gitExec(repoRoot, ['show', `:${file}`]);
         } catch {
           const absFallback = path.join(repoRoot, file);
           if (fs.existsSync(absFallback) && fs.statSync(absFallback).isFile()) {

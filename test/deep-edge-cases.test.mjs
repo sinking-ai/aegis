@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,6 +24,92 @@ function initGitRepo(dir) {
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir, stdio: 'pipe' });
   execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir, stdio: 'pipe' });
 }
+
+test('check --base: 只检查分叉点到 HEAD 的已提交改动，文件状态和新增行使用同一范围', (t) => {
+  const repo = makeTmpDir('aegis-pr-');
+  const homeDir = makeTmpDir('aegis-pr-home-');
+  t.after(() => {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(homeDir, { recursive: true, force: true });
+  });
+  initGitRepo(repo);
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  const commit = (message) => {
+    git('add', '.');
+    git('commit', '-m', message);
+  };
+  const options = { homeDir, runExternalCli: false };
+  fs.writeFileSync(path.join(repo, 'main.ts'), 'export const initial = 0;\n');
+  commit('initial');
+  git('branch', 'feature');
+  fs.writeFileSync(path.join(repo, 'upstream.ts'), 'export const upstream = 1;\n');
+  commit('upstream only');
+  git('branch', 'base-ref');
+  git('checkout', 'feature');
+  fs.mkdirSync(path.join(repo, 'legacy'));
+  fs.writeFileSync(path.join(repo, 'legacy', 'note.md'), 'frozen\n');
+  commit('change frozen file');
+  fs.appendFileSync(path.join(repo, 'main.ts'), 'export const value: any = 42;\n');
+  commit('change type');
+
+  assert.deepEqual(runGuardrailsCheck(repo, { ...options, staged: false }).changedFiles, []);
+  const result = runGuardrailsCheck(path.join(repo, 'legacy'), { ...options, base: 'base-ref' });
+  assert.deepEqual(result.changedFiles.sort(), ['legacy/note.md', 'main.ts']);
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join('\n'), /冻结目录禁止修改/);
+  assert.match(result.errors.join('\n'), /禁裸 any/);
+
+  const cli = fileURLToPath(new URL('../bin/aegis.mjs', import.meta.url));
+  const check = (...args) => spawnSync(
+    process.execPath, [cli, 'check', '--no-external', '--home', homeDir, ...args],
+    { cwd: repo, encoding: 'utf8' }
+  );
+  const failed = check('--base', 'HEAD~1');
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /禁裸 any/);
+  assert.doesNotMatch(failed.stderr, /冻结目录/);
+  fs.writeFileSync(path.join(repo, 'main.ts'), 'export const initial = 0;\nexport const value = 42;\n');
+  commit('fix type');
+  fs.writeFileSync(path.join(repo, 'untracked.ts'), 'debugger;\n');
+  const clean = check('--base=HEAD~1');
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.match(clean.stdout, /检查文件数: 1/);
+  assert.match(check('--all').stderr, /untracked\.ts/);
+});
+
+test('check --base: 基准缺失、模式冲突、无共同历史和未提交的修改均不能静默通过', (t) => {
+  const repo = makeTmpDir('aegis-range-');
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  initGitRepo(repo);
+  const cli = fileURLToPath(new URL('../bin/aegis.mjs', import.meta.url));
+  const check = (...args) => spawnSync(
+    process.execPath, [cli, 'check', '--no-external', '--home', repo, '--base', ...args],
+    { cwd: repo, encoding: 'utf8' }
+  );
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  git('commit', '--allow-empty', '-m', 'first history');
+  git('branch', 'old-base');
+  git('checkout', '--orphan', 'other-history');
+  git('commit', '--allow-empty', '-m', 'other history');
+  for (const args of [[], ['HEAD', '--all'], ['HEAD', '--staged'], ['no-such-ref'], ['old-base']]) {
+    const res = check(...args);
+    assert.notEqual(res.status, 0, JSON.stringify(args));
+    assert.match(res.stderr, /--base/);
+    assert.doesNotMatch(res.stdout, /\[PASS\]/);
+  }
+  assert.equal(check('HEAD').status, 0);
+  for (const flag of ['--strict-stamp', '--require-test']) {
+    const res = check('HEAD', flag);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /审查印章或实测凭据/);
+  }
+  const conflicting = runGuardrailsCheck(repo, { base: 'HEAD', staged: true, homeDir: repo });
+  assert.equal(conflicting.ok, false);
+  assert.match(conflicting.errors[0], /--base/);
+  fs.writeFileSync(path.join(repo, 'pending.ts'), 'export const pending = true;\n');
+  git('add', 'pending.ts');
+  assert.match(check('HEAD').stderr, /未提交/);
+});
 
 test('deep-edge A (基线天花板 + PreToolUse 老项目解死锁 + forbidCodePatterns 写前拦截)', () => {
   const repo = makeTmpDir('aegis-edge-a-');

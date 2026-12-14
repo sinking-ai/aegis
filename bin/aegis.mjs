@@ -42,7 +42,9 @@ function parseArgs(argv) {
   const positionals = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg.startsWith('--')) {
+    if (arg.startsWith('--base=')) {
+      flags.base = arg.slice('--base='.length);
+    } else if (arg.startsWith('--')) {
       const key = arg.slice(2);
       const next = argv[i + 1];
       if (next && !next.startsWith('--')) {
@@ -66,7 +68,8 @@ function printHelp() {
   console.log(`aegis (aegis) — 零依赖本地离线工程护栏与跨 Agent 审查套件
 
 用法:
-  aegis check [--staged | --all] [--strict-warnings] [--strict-stamp] [--require-test] [--no-external] [--cwd <dir>] [--home <dir>]
+  aegis check [--staged | --all | --base <ref>] [--strict-warnings] [--strict-stamp] [--require-test] [--no-external] [--cwd <dir>] [--home <dir>]
+    --base  检查与指定分支或提交的共同祖先到 HEAD 的已提交变更，适用于 PR 检查
   aegis check-commit [--file <msg-file> | --message <text>] [--cwd <dir>]
   aegis task lock --allow <p1,p2,...> [--forbid <p1,p2,...>] [--name <title>] [--type <feat|fix|refactor>] [--cwd <dir>]
   aegis task status [--json] [--cwd <dir>]
@@ -190,9 +193,14 @@ async function main() {
   }
 
   if (cmd === 'check') {
-    const staged = flags.all ? false : true;
+    if (flags.base !== undefined && (flags.staged || flags.all)) {
+      console.error('--base 不能与 --staged 或 --all 同时使用。');
+      process.exitCode = 2;
+      return;
+    }
     const res = runGuardrailsCheck(cwd, {
-      staged,
+      base: flags.base,
+      staged: flags.base === undefined && !flags.all,
       strictWarnings: Boolean(flags['strict-warnings']),
       strictStamp: Boolean(flags['strict-stamp']),
       requireTest: Boolean(flags['require-test']),

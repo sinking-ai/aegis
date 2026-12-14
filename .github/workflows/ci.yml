@@ -7,6 +7,20 @@ on:
     branches: [ main ]
 
 jobs:
+  changes:
+    if: github.event_name == 'pull_request' || github.event.before != '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check committed changes
+        run: node ./bin/aegis.mjs check --base "${{ github.event.pull_request.base.sha || github.event.before }}" --no-external
+
   test:
     strategy:
       fail-fast: false
@@ -31,7 +45,6 @@ jobs:
       - name: Verify programmatic entrypoint and CLI help
         run: |
           node ./bin/aegis.mjs help
-          node ./bin/aegis.mjs check --all --no-external
           node -e "import('./index.mjs').then(m => { if (typeof m.evaluatePreToolHook !== 'function') process.exit(1); })"
 
       - name: Verify npm package tarball
