@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { computeDiffHash, resolveGitDir } from './git-utils.mjs';
+import { computeVerificationHash, resolveGitDir } from './git-utils.mjs';
 
 function normalizeRulePath(rule) {
   const cleaned = String(rule || '')
@@ -211,6 +211,13 @@ export function recordTaskVerification(cwd, options = {}) {
     throw new Error('请提供要记录实测凭据的验证命令，例如: aegis task verify -- "npm test"');
   }
 
+  const proofPath = getTaskVerifyPath(cwd);
+  fs.rmSync(proofPath, { force: true });
+  const snapshotHash = computeVerificationHash(cwd);
+  if (options.staged && computeVerificationHash(cwd, { staged: true }) !== snapshotHash) {
+    throw new Error('暂存区与工作区内容不同，无法对暂存版本执行测试。请先核对未暂存和未跟踪的文件。');
+  }
+
   const res = spawnSync(command, {
     cwd,
     shell: true,
@@ -218,29 +225,23 @@ export function recordTaskVerification(cwd, options = {}) {
     maxBuffer: 10 * 1024 * 1024,
   });
 
-  const proofPath = getTaskVerifyPath(cwd);
-  if (res.status !== 0) {
-    if (fs.existsSync(proofPath)) {
-      fs.unlinkSync(proofPath);
-    }
+  const changed = res.status === 0 && computeVerificationHash(cwd) !== snapshotHash;
+  if (res.status !== 0 || changed) {
     return {
       ok: false,
-      exitCode: res.status ?? 1,
+      exitCode: res.status || 1,
       proofPath,
       proof: null,
       stdout: res.stdout || '',
-      stderr: res.stderr || '',
+      stderr: (res.stderr || '') + (changed ? '验证期间工作区内容发生变化，请重新运行测试。\n' : ''),
     };
   }
 
-  const stagedHash = computeDiffHash(cwd, { staged: true });
-  const worktreeHash = computeDiffHash(cwd, { staged: false });
   const proof = {
-    version: 1,
+    version: 2,
     command,
     exitCode: 0,
-    stagedHash,
-    worktreeHash,
+    snapshotHash,
     verifiedAt: new Date().toISOString(),
   };
 
@@ -279,12 +280,16 @@ export function checkTaskVerification(cwd, options = {}) {
     };
   }
 
-  const currentHash = computeDiffHash(cwd, { staged });
-  const matches = currentHash === proof.stagedHash || currentHash === proof.worktreeHash;
-  if (!matches) {
+  // Older proofs also certified the index even when the command only tested the worktree.
+  if (proof?.version !== 2 || proof.exitCode !== 0 || !proof.snapshotHash) {
+    return { valid: false, reason: '实测凭据已过期或损坏，请重新运行 aegis task verify。', proof: null };
+  }
+  if (computeVerificationHash(cwd, { staged }) !== proof.snapshotHash) {
     return {
       valid: false,
-      reason: '代码在最近一次实测通过后又发生了修改，请重新运行 aegis task verify -- "<测试命令>"',
+      reason: staged
+        ? '暂存区与实测通过的工作区内容不同，请核对暂存内容或重新运行测试。'
+        : '工作区内容在最近一次实测通过后发生了变化，请重新运行测试。',
       proof,
     };
   }

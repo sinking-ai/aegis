@@ -177,7 +177,7 @@ Natural-language instructions inside `AGENTS.md` or `CLAUDE.md` decay reliably o
 
 # 4) Compliant delivery: bind test verification proof, sign off & unlock
 $ aegis task verify -- npm test
-[VERIFIED] 已将实测通过凭据绑定到当前代码 Diff: .git/.aegis-verify.json (staged=9a4e1c20b7f1)
+[VERIFIED] 已将实测通过凭据绑定到工作区快照: .git/.aegis-verify.json (snapshot=9a4e1c20b7f1)
 $ aegis check --staged --require-test
 [PASS] aegis 门禁检查通过 (检查文件数: 3)
 $ aegis review --stamp --reviewer code-auditor
@@ -226,6 +226,8 @@ Evaluates tool payloads from Antigravity (`edit_file`, `write_file`, `mcp_agy-fa
 - Stores `.aegis-task-scope.json` and `.aegis-verify.json` inside `.git/` (resolved via `git rev-parse --git-dir`), keeping `git status` clean and isolating parallel `git worktree` agents automatically.
 - Boundary-safe rule matching (`normRel === rule || normRel.startsWith(rule + '/')`) prevents prefix collisions (`internal/order/domain_extra/` cannot bypass `internal/order/domain`).
 - `AEGIS_SUBAGENT_LOCK=1` locks down restricted workers from running `aegis task unlock`.
+- `aegis task verify -- <cmd>` runs in the working tree. It records a proof only if the command succeeds and the snapshots before and after the run match. The snapshot includes all untracked files that Git does not ignore.
+- `aegis check --staged --require-test` requires the index to match the tested snapshot. You can stage the same content after testing. Partial changes or missing files will fail the check. Use `aegis task verify --staged -- <cmd>` to check for a mismatch before running tests. Rerun verification to replace proofs from older versions.
 
 ### 3.4 Scoped Diff Gates, 12-Rule Redacted Secrets & Kernel Offline Cage ([verify-guardrails.mjs](./core/verify-guardrails.mjs) + [secret-guard.mjs](./core/secret-guard.mjs) + [offline-runner.mjs](./core/offline-runner.mjs))
 

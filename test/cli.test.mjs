@@ -56,6 +56,79 @@ test('check: 首次提交前 --all 同时覆盖未跟踪和已暂存后继续编
   assert.match(buildReviewPacket(cwd), /a\.ts\s+\|\s+2\b/);
 });
 
+test('task verify: 工作区测试通过不能证明部分暂存的另一版代码通过', (t) => {
+  const { cwd, git, run, check } = fixture(t);
+  const source = path.join(cwd, 'sum.cjs');
+  fs.writeFileSync(path.join(cwd, 'test.cjs'), "require('node:assert/strict').equal(require('./sum.cjs')(2, 3), 5);\n");
+  fs.writeFileSync(source, 'module.exports = (a, b) => 0;\n');
+  git('add', '.');
+  git('commit', '-m', 'initial sum');
+  fs.writeFileSync(source, 'module.exports = (a, b) => a - b;\n');
+  git('add', 'sum.cjs');
+  fs.writeFileSync(source, 'module.exports = (a, b) => a + b;\n');
+
+  const strict = run('task', 'verify', '--staged', '--cmd', 'node test.cjs');
+  assert.equal(strict.status, 1);
+  assert.match(strict.stderr, /暂存区与工作区/);
+  const result = run('task', 'verify', '--cmd', 'node test.cjs');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(git('show', ':sum.cjs'), /a - b/);
+  assert.equal(check('--all', '--require-test').status, 0);
+  const rejected = check('--staged', '--require-test');
+  assert.equal(rejected.status, 1);
+  assert.match(rejected.stderr, /实测|验收凭据/);
+  assert.equal(run('review', '--stamp', '--staged', '--require-test').status, 1);
+
+  git('add', 'sum.cjs');
+  assert.equal(check('--staged', '--require-test').status, 0);
+  assert.equal(run('review', '--stamp', '--staged', '--require-test').status, 0);
+  assert.equal(run('task', 'verify', '--staged', '--cmd', 'node test.cjs').status, 0);
+});
+
+test('task verify: 首次提交前先测后暂存，新文件内容及未跟踪依赖都计入验证', (t) => {
+  const { cwd, git, run, check } = fixture(t, { initialCommit: false });
+  git('config', 'diff.mnemonicPrefix', 'true');
+  fs.writeFileSync(path.join(cwd, '测试.cjs'), "require('node:assert/strict').equal(require('./value.cjs'), 1);\n");
+  fs.writeFileSync(path.join(cwd, 'value.cjs'), 'module.exports = 1;\n');
+  const result = run('task', 'verify', '--cmd', 'node 测试.cjs');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git('ls-files'), '');
+  git('add', '测试.cjs');
+  assert.equal(check('--staged', '--require-test').status, 1);
+  git('add', 'value.cjs');
+  assert.equal(check('--staged', '--require-test').status, 0);
+  fs.writeFileSync(path.join(cwd, 'value.cjs'), 'module.exports = 2;\n');
+  assert.equal(check('--all', '--require-test').status, 1);
+  git('add', 'value.cjs');
+  assert.equal(check('--staged', '--require-test').status, 1);
+});
+
+test('task verify: 测试期间改写代码时不签发凭据，也不沿用旧凭据', (t) => {
+  const { cwd, git, run } = fixture(t);
+  fs.writeFileSync(path.join(cwd, 'change.cjs'), "require('node:fs').appendFileSync('file.txt', 'changed');\n");
+  fs.writeFileSync(path.join(cwd, 'file.txt'), 'original');
+  git('add', '.');
+  assert.equal(run('task', 'verify', '--cmd', 'node --version').status, 0);
+  const proof = path.join(cwd, '.git', '.aegis-verify.json');
+  assert.equal(fs.existsSync(proof), true);
+  const changed = run('task', 'verify', '--cmd', 'node change.cjs');
+  assert.equal(changed.status, 1);
+  assert.match(changed.stderr, /变动|变化|修改/);
+  assert.equal(fs.existsSync(proof), false);
+});
+
+test('task verify: 旧版凭据无法证明暂存内容经过测试，须重新验证', (t) => {
+  const { cwd, git, run, check } = fixture(t);
+  fs.writeFileSync(path.join(cwd, 'file.txt'), 'staged');
+  git('add', 'file.txt');
+  const stagedHash = computeDiffHash(cwd, { staged: true });
+  const proof = { version: 1, command: 'node --version', exitCode: 0, stagedHash };
+  fs.writeFileSync(path.join(cwd, '.git', '.aegis-verify.json'), JSON.stringify(proof));
+  assert.equal(check('--staged', '--require-test').status, 1);
+  assert.equal(run('task', 'verify', '--cmd', 'node --version').status, 0);
+  assert.equal(check('--staged', '--require-test').status, 0);
+});
+
 test('baseline: 中文路径的历史问题在文本、JSON、GitHub 标注中均按基线豁免', (t) => {
   const { cwd, git, run, check } = fixture(t);
   fs.mkdirSync(path.join(cwd, 'domain'));

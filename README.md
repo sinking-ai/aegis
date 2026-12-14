@@ -185,7 +185,7 @@ $ aegis check --staged
 
 # [场景 4] 合规交付闭环：绑定真实测试凭据 + 独立只读审查盖章 + 解锁边界
 $ aegis task verify -- npm test
-[VERIFIED] 已将实测通过凭据绑定到当前代码 Diff: .git/.aegis-verify.json (staged=9a4e1c20b7f1)
+[VERIFIED] 已将实测通过凭据绑定到工作区快照: .git/.aegis-verify.json (snapshot=9a4e1c20b7f1)
 $ aegis check --staged --require-test
 [PASS] aegis 门禁检查通过 (检查文件数: 3)
 [INFO] 实测凭据有效 (cmd="npm test")
@@ -242,7 +242,8 @@ $ aegis task unlock
 - **零仓库污染 + 多 Worktree 并发隔离**：`aegis task lock` 与 `aegis task verify` 的状态文件全部自动存入当前仓/Worktree 对应的 `.git/.aegis-task-scope.json` 与 `.git/.aegis-verify.json`（经 `git rev-parse --git-dir` 解析），永不弄脏 `git status`，且多个 `git worktree` 并行互不打架。
 - **严格边界匹配防前缀绕过**：配置 `--allow internal/order/domain` 时，精准校验 `path === rule || path.startsWith(rule + '/')`，彻底堵死 `internal/order/domain_extra/hack.go` 之类的前缀匹配漏洞。
 - **子代理抗篡改隔离**：派发子代理或 Swarm Worker 时传入 `AEGIS_ALLOWED_PATHS` + `AEGIS_SUBAGENT_LOCK=1`，`PreToolUse` 会直接拒绝该子代理自己执行 `aegis task unlock` 或修改 `.guardrails.json`。
-- **实测通过凭据绑定**：`aegis task verify -- <cmd>` 在命令真实以 `0` 退出后计算暂存区与工作区 SHA-256 绑定落盘；审后哪怕再改一个注释，原有凭据立即自动作废。
+- **实测通过凭据绑定**：`aegis task verify -- <cmd>` 在工作区运行测试。命令成功且运行前后的工作区快照一致时才签发凭据。快照包含 Git 未忽略的未跟踪文件。
+- **先测试再暂存**：`aegis check --staged --require-test` 只接受与测试快照一致的暂存内容。可以在测试后暂存相同内容。若只暂存部分修改，或遗漏测试时使用的新文件，检查会失败。加上 `aegis task verify --staged -- <cmd>` 中的 `--staged` 可在运行测试前检查两者是否一致。旧版凭据需要重新验证。
 
 ### 3.4 分端静态红线、12 类脱敏密钥引擎与内核断网沙盒（[verify-guardrails.mjs](./core/verify-guardrails.mjs) + [secret-guard.mjs](./core/secret-guard.mjs) + [offline-runner.mjs](./core/offline-runner.mjs)）
 

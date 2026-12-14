@@ -79,6 +79,7 @@ function printHelp() {
   aegis task status [--json] [--cwd <dir>]
   aegis task unlock [--cwd <dir>]
   aegis task verify [--staged] [--cmd <command>] [-- <command...>] [--cwd <dir>]
+    --staged  仅在暂存区与工作区内容一致时运行验证命令
   aegis handoff [save | show | clear] [--summary <text>] [--done "a;b"] [--next "c;d"] [--notes <text>] [--shared] [--json] [--cwd <dir>]
   aegis baseline [--save | --shrink | --check] [--force] [--json] [--cwd <dir>]
   aegis learn [add] --title <title> [--reason <text>] [--lesson <text>] [--forbid <regex>] [--pair <A:B>] [--freeze <path>] [--paths <p1,p2>] [--tags <t1,t2>] [--domain <general|backend|frontend|collaboration|workflow>] [--global | --project] [--cwd <dir>] [--home <dir>]
@@ -295,16 +296,16 @@ async function main() {
       const cmdStr =
         passthroughCmd ||
         (typeof flags.cmd === 'string' ? flags.cmd : positionals.slice(2).join(' '));
-      const res = recordTaskVerification(cwd, { command: cmdStr });
+      const res = recordTaskVerification(cwd, { command: cmdStr, staged: Boolean(flags.staged) });
       if (res.stdout) process.stdout.write(res.stdout);
       if (res.stderr) process.stderr.write(res.stderr);
       if (!res.ok) {
-        console.error(`[FAIL] 验证命令执行失败 (exit=${res.exitCode})，未签发实测凭据`);
+        console.error(`[FAIL] 验证未通过 (exit=${res.exitCode})，未签发实测凭据`);
         process.exitCode = res.exitCode || 1;
         return;
       }
       console.log(
-        `[VERIFIED] 已将实测通过凭据绑定到当前代码 Diff: ${res.proofPath} (staged=${res.proof.stagedHash.slice(0, 12)})`
+        `[VERIFIED] 已将实测通过凭据绑定到工作区快照: ${res.proofPath} (snapshot=${res.proof.snapshotHash.slice(0, 12)})`
       );
       return;
     }

@@ -40,10 +40,11 @@ export function resolveRepoRoot(cwd) {
   return start;
 }
 
-export function gitExec(cwd, args) {
+export function gitExec(cwd, args, { env, encoding = 'utf8' } = {}) {
   return execFileSync('git', args, {
     cwd,
-    encoding: 'utf8',
+    env,
+    encoding,
     stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: 20 * 1024 * 1024,
   });
@@ -81,6 +82,38 @@ export function hasHeadCommit(cwd) {
 export function localDiffArgs(cwd, staged) {
   if (staged) return ['--cached'];
   return [hasHeadCommit(cwd) ? 'HEAD' : gitExec(cwd, ['hash-object', '-t', 'tree', '--stdin']).trim()];
+}
+
+// Unlike session change detection, a test proof must survive git add of the
+// exact same content. Compare both views to the same tree, without status flags.
+export function computeVerificationHash(cwd, { staged = false } = {}) {
+  const root = resolveRepoRoot(cwd);
+  const base = hasHeadCommit(root)
+    ? gitExec(root, ['rev-parse', 'HEAD^{tree}']).trim()
+    : gitExec(root, ['hash-object', '-t', 'tree', '--stdin']).trim();
+  const args = [
+    'diff', '--full-index', '--no-prefix', '--no-renames', '--no-color', '--no-ext-diff',
+    '--no-textconv', '--ignore-submodules=none', ...(staged ? ['--cached'] : []), base, '--',
+  ];
+  const digest = (env) => {
+    const diff = gitExec(root, args, { env, encoding: 'buffer' });
+    return crypto.createHash('sha256').update(base).update('\0').update(diff).digest('hex');
+  };
+  if (staged || !gitExec(root, ['ls-files', '--others', '--exclude-standard', '-z'])) {
+    return digest();
+  }
+
+  // Make untracked files visible to git diff without staging them in the user's index.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-verify-'));
+  try {
+    const index = path.resolve(root, gitExec(root, ['rev-parse', '--git-path', 'index']).trimEnd());
+    const env = { ...process.env, GIT_INDEX_FILE: path.join(tmp, 'index') };
+    if (fs.existsSync(index)) fs.copyFileSync(index, env.GIT_INDEX_FILE);
+    gitExec(root, ['-c', `core.hooksPath=${tmp}`, 'add', '--intent-to-add', '--all', '--', '.'], { env });
+    return digest(env);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 export function computeDiffHash(cwd, { staged = true } = {}) {
