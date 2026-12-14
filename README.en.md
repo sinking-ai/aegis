@@ -62,7 +62,8 @@ node ./bin/aegis.mjs install-global
 
 ```bash
 cd /path/to/your-project
-aegis init                 # Auto-detects scope (auto | backend | frontend | fullstack)
+aegis init                 # Auto-detect scope (auto | backend | frontend | fullstack)
+aegis doctor --repo        # Validate project rules and links without changing files
 aegis baseline --save      # [Optional for brownfield repos] Lock existing debt; zero tolerance for new debt
 ```
 
@@ -100,7 +101,7 @@ jobs:
         with:
           node-version: "20"
       - run: git clone --depth 1 https://github.com/sinking-ai/aegis.git /tmp/aegis
-      - run: node /tmp/aegis/bin/aegis.mjs check --base "${{ github.event.pull_request.base.sha }}" --no-external
+      - run: node /tmp/aegis/bin/aegis.mjs check --base "${{ github.event.pull_request.base.sha }}" --no-external --format github
       - run: node /tmp/aegis/bin/aegis.mjs baseline --check
 ```
 
@@ -292,6 +293,7 @@ aegis learn add --project --domain backend \
   --title "Ban naive time.Now()" --reason "Use clock.NowUTC()" --forbid "time\\.Now\\(\\)" \
   --paths "internal/order,internal/pay" --tags "timezone,utc,order"
 aegis learn match --query "order refund timezone" --files "internal/order/service.go"
+aegis learn show L-xxxxxxxx                # Substitute the ID returned above
 aegis learn promote L-xxxxxxxx             # Promote to ~/.aegis/custom/ across all repos
 ```
 
@@ -307,12 +309,27 @@ aegis learn promote L-xxxxxxxx             # Promote to ~/.aegis/custom/ across 
 | `aegis task` | `lock --allow --forbid --name`, `status`, `unlock`, `verify -- <cmd>` | Dynamic allowlist locks & diff-bound test verification proof |
 | `aegis handoff` | `save [--summary --done --next --notes --shared]`, `show [--json]`, `clear` | Save/load/clear redacted cross-window progress capsules |
 | `aegis baseline` | `--save [--force]`, `--shrink`, `--check`, `--json` | Brownfield debt baseline ratchet (shrink-only) |
-| `aegis check` | `--staged` / `--all` / `--base <ref>`, `--strict-warnings`, `--strict-stamp`, `--require-test`, `--no-external` | Check the index by default, local changes including untracked files with `--all`, or committed changes from the common ancestor through `HEAD` with `--base` |
+| `aegis check` | `--staged` / `--all` / `--base <ref>`, `--json`, `--format text\|json\|github`, `--strict-warnings`, `--strict-stamp`, `--require-test`, `--no-external` | Check the index by default, local changes including untracked files with `--all`, or committed changes from the common ancestor through `HEAD` with `--base` |
 | `aegis check-commit` | `--file <path>` / `--message <text>` | Validate `<type>(<scope>): <subject>`, anti-slop & `refactor+fix` split |
 | `aegis review` | `--packet`, `--stamp [--require-test]`, `--verify-stamp` | Build anti-injection packet & issue/verify SHA-256 review stamp |
-| `aegis learn` | `add [--forbid --pair --freeze --paths --tags]`, `match`, `list`, `promote <id>`, `remove <id>` | Project & global self-evolution with 5D context matching |
+| `aegis learn` | `add [--forbid --pair --freeze --paths --tags]`, `match`, `list`, `show <id>`, `promote <id>`, `remove <id>` | Project & global self-evolution with 5D context matching |
 | `aegis hook` | `pre-tool-use`, `session-start`, `pre-invocation`, `user-prompt-submit`, `stop` (`--host antigravity\|claude\|gemini\|cline\|exit2`) | Multi-dialect stdin/stdout & exit-code-2 tool/lifecycle adapter |
-| `aegis doctor` | `--json`, `--home <dir>` | Audit mounts, lifecycle hooks, 12-rule redacted secrets & kernel sandbox |
+| `aegis doctor` | `--json`, `--home <dir>` | Inspect host integrations and local tools |
+| `aegis doctor --repo` | `--cwd <dir>`, `--json`, `--format text\|json\|github` | Validate an initialized repository without changing it |
+
+### Reading diagnostics in a terminal or CI
+
+```bash
+aegis check --all --json
+aegis doctor --repo --format github
+aegis learn show L-xxxxxxxx --global --json
+```
+
+- `check` and `doctor --repo` default to text. `--json` is equivalent to `--format json`. In JSON mode, stdout contains a single object with `version`, `ok`, `mode`, `summary`, `diagnostics` and either `changedFiles` or `checkedFiles`. A resolved Git range includes full commit SHAs in `range.from` and `range.to`.
+- Each diagnostic has `ruleId`, `severity`, `file`, `line` and `message`. Lines start at 1 and refer to the index for staged checks. File and line are nullable when a finding spans multiple files or lines. JSON and [GitHub annotations](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#setting-an-error-message) omit source excerpts and external scanner logs. For a saved pattern, follow the `aegis learn show <id>` hint to read the lesson locally.
+- Checks return 0 on success, 1 on failure and 2 for conflicting scope or output options. With `--strict-warnings`, a warning returns 1 and retains severity `warning`.
+- After `aegis init`, run `doctor --repo` to check the root `AGENTS.md`, JSON syntax and prohibited regexes in `.guardrails.json`, existing adapter links and lesson references. Older Cline cards can be repaired by pointing the root link in `.clinerules/00-aegis.md` at `../AGENTS.md` and keeping all other edits.
+- `learn show` returns a single redacted entry, checking project rules first. Use `--global` or `--project` to limit the scope. A missing ID returns 1.
 
 <details>
 <summary>Full <code>.guardrails.json</code> Schema, Environment Variables &amp; Node.js ESM API</summary>
@@ -332,7 +349,7 @@ aegis learn promote L-xxxxxxxx             # Promote to ~/.aegis/custom/ across 
 
 When a file lock and a process allowlist are both active, paths must satisfy both. A process allowing `src` still respects a file lock limited to `src/orders`. Exclusions from both lists apply. Overlapping wildcard rules are displayed with `∩`.
 
-**ESM API:** `import { evaluatePreToolHook, evaluateSessionStartHook, evaluatePulseHook, evaluateStopHook, createPiExtension, createDshPlugin, createOpenCodePlugin, saveHandoff, runGuardrailsCheck, scanArchitectureContent, detectCircularDependencies, saveBaseline, shrinkBaseline, redactSecrets, lockTaskScope, recordTaskVerification, writeReviewStamp } from 'aegis-guard';`
+**ESM API:** `import { evaluatePreToolHook, evaluateSessionStartHook, evaluatePulseHook, evaluateStopHook, createPiExtension, createDshPlugin, createOpenCodePlugin, saveHandoff, runGuardrailsCheck, getLearnedRule, runRepoDoctor, scanArchitectureContent, detectCircularDependencies, saveBaseline, shrinkBaseline, redactSecrets, lockTaskScope, recordTaskVerification, writeReviewStamp } from 'aegis-guard';`
 
 </details>
 
@@ -340,16 +357,14 @@ When a file lock and a process allowlist are both active, paths must satisfy bot
 
 ## 7. Ecosystem Comparison
 
-| Capability | Prompt Rules Only | Single-Host Hook Scripts | `dependency-cruiser` / `tach` | `gitleaks` + `lefthook` | **Aegis** |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Pre-Write `<5ms` Blocking (`PreToolUse`)** | ✕ | ✓ (1 host) | ✕ | ✕ | **✓ Antigravity + Claude + Codex** |
-| **New-Window & Long-Chat Anti-Amnesia** | ✕ (Decays / lost on compact) | Rare (or cache-breaking spam) | ✕ | ✕ | **✓ SessionStart + stateful pulse + Stop + handoff** |
-| **Symlinks, Shell `>` & Self-Protection** | ✕ | Rarely | ✕ | ✕ | **✓ Full bypass defense** |
-| **Multi-Lang Clean Arch + Aliases + Cycles** | ✕ | ✕ | ✓ (1 lang each) | ✕ | **✓ Go/TS/Py zero-dep + `query/` bypass** |
-| **Shrink-Only Debt `Baseline` Ratchet** | ✕ | ✕ | ✓ | ✕ | **✓ Built-in `.aegis/baseline.json`** |
-| **12-Rule `REDACTED` Secrets (Zero Echo)** | ✕ | Rarely | ✕ | ✓ (needs custom ignores) | **✓ Mock-safe & redacted stdout** |
-| **Task Lock + Test Proof + Isolated Stamp** | ✕ | ✕ | ✕ | ✕ | **✓ `task lock/verify` + SHA-256 stamp** |
-| **Dependencies & Context Schema Tax** | 0 deps / Rules tax | Script upkeep | Language ecosystem deps | Binary tool | **✓ 0 `npm` deps · 0 MCP tax** |
+| Task | Reference projects | How Aegis applies the idea |
+| :--- | :--- | :--- |
+| Keep session context short | [Claude-Mem](https://docs.claude-mem.ai/usage/search-tools) and [Engram](https://github.com/Gentleman-Programming/engram#for-agents) retrieve candidates first and fetch details by ID | Session start lists up to four saved lessons and a refresh lists up to two. Each preview fits within 120 bytes. Use `aegis learn show <id>` to read the full entry from local project or personal storage. |
+| Detect stale rules | [Rulesync](https://rulesync.dyoshikawa.com/guide/dry-run) checks generated output with `generate --check`. [Ruler](https://github.com/intellectronica/ruler) distinguishes generated files from user content. | `doctor --repo` validates config and links while allowing edits to team instructions. It checks existing adapter cards with an Aegis heading and makes no assumptions about which hosts the team selected. |
+| Select changed code | [pre-commit](https://pre-commit.com/#pre-commit-run) selects files by Git refs. [reviewdog](https://github.com/reviewdog/reviewdog#filter-mode) distinguishes added lines from changed files. | `check --base <ref>` compares the merge base with HEAD. Line rules report the new line number. Architectural and cross-file checks can report file or repository findings. |
+| Locate problems in CI | [Ruff](https://docs.astral.sh/ruff/tutorial/) shows rule IDs and source locations. [agnix](https://github.com/agent-sh/agnix) supports GitHub annotations. | `check` and `doctor --repo` share diagnostic fields. GitHub Actions reads annotations from stdout without any API calls from Aegis. |
+
+These projects informed the design. The core still runs on Node.js built-ins and local Git alone.
 
 ---
 
@@ -378,6 +393,7 @@ When a file lock and a process allowlist are both active, paths must satisfy bot
 ```text
 aegis/
 ├── bin/aegis.mjs                      # Unified zero-dep CLI entrypoint
+├── bin/diagnostics.mjs                # Terminal, JSON and GitHub Actions diagnostic output
 ├── core/                              # Pure Node.js >= 20 modules (0 external deps, 0 internal cycles)
 │   ├── hook-router.mjs                # 5-dialect PreToolUse blocker + self-protection + symlink/shell defense
 │   ├── agent-adapters.mjs             # In-process <0.5ms bridges for Pi Agent, DeepSeek Harness & OpenCode
@@ -395,11 +411,13 @@ aegis/
 │   ├── init-project.mjs               # Scoped stack detector, subdir isolation & portable git hooks
 │   ├── install-global.mjs             # Host installation, configuration merging and removal
 │   ├── managed-files.mjs              # Ownership records for generated host files
+│   ├── repo-doctor.mjs                # Read-only repository config and link checks
 │   └── doctor.mjs                     # Read-only host mount, redacted secret & sandbox auditor
 ├── templates/ & assets/               # Domain standards, adapters, local SVG badges, showcases & diagrams
 ├── plugin.json & hooks.json           # Native Antigravity plugin manifest & hook descriptor
 ├── rules/ & agents/ & skills/         # Global rules, physically read-only code-auditor & 3 skills
 └── test/                              # Integration and regression tests
+    ├── cli.test.mjs                   # CLI formats, diagnostic locations, exit codes and lesson lookup
     ├── aegis.test.mjs                 # Core hooks, task scopes, architecture, secrets and baselines
     ├── multi-agent.test.mjs           # Host protocols, bridges, installation and removal
     ├── session-memory.test.mjs        # Session lifecycle and local and shared handoffs

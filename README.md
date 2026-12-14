@@ -69,6 +69,7 @@ node ./bin/aegis.mjs install-global
 ```bash
 cd /path/to/your-project
 aegis init                 # 自动嗅探项目形态 (auto | backend | frontend | fullstack)
+aegis doctor --repo        # 只读检查仓库规则、链接和正则配置
 aegis baseline --save      # [存量老项目可选] 锁定现有历史旧债为 Baseline：老债豁免，新债零容忍
 ```
 
@@ -106,7 +107,7 @@ jobs:
         with:
           node-version: "20"
       - run: git clone --depth 1 https://github.com/sinking-ai/aegis.git /tmp/aegis
-      - run: node /tmp/aegis/bin/aegis.mjs check --base "${{ github.event.pull_request.base.sha }}" --no-external
+      - run: node /tmp/aegis/bin/aegis.mjs check --base "${{ github.event.pull_request.base.sha }}" --no-external --format github
       - run: node /tmp/aegis/bin/aegis.mjs baseline --check
 ```
 
@@ -354,6 +355,7 @@ aegis learn add --project --domain backend \
 
 # 2. 按当前问题与目标文件零依赖检索匹配记忆，或一键升格到个人全局 (~/.aegis/custom/)
 aegis learn match --query "订单退款 时区" --files "internal/order/service.go"
+aegis learn show L-xxxxxxxx        # 将示例 ID 替换为上一步返回的 ID
 aegis learn promote L-xxxxxxxx
 aegis learn list
 ```
@@ -372,12 +374,27 @@ aegis learn list
 | `aegis task` | `lock --allow --forbid --name` · `status` · `unlock` · `verify -- <cmd>` | 动态白名单写前锁 + `.git/.aegis-verify.json` Diff 绑定实测凭据 |
 | `aegis handoff` | `save [--summary --done --next --notes --shared]` · `show [--json]` · `clear` | 保存/查看/清理跨窗口与压缩恢复进度胶囊（自动脱敏密钥） |
 | `aegis baseline` | `--save [--force]` · `--shrink` · `--check` `--json` | 存量历史债务基线棘轮（只准缩减不准膨胀） |
-| `aegis check` | `--staged` / `--all` / `--base <ref>` · `--strict-warnings` `--strict-stamp` `--require-test` `--no-external` | 默认检查暂存区。`--all` 检查本地改动及未跟踪文件。`--base` 检查从共同祖先到 `HEAD` 的已提交变更 |
+| `aegis check` | `--staged` / `--all` / `--base <ref>` · `--json` `--format text\|json\|github` `--strict-warnings` `--strict-stamp` `--require-test` `--no-external` | 默认检查暂存区。`--all` 检查本地改动及未跟踪文件。`--base` 检查从共同祖先到 `HEAD` 的已提交变更 |
 | `aegis check-commit` | `--file <path>` / `--message <text>` | `<type>(<scope>): <subject>` 格式 + 反水词 + `refactor+fix` 混提校验 |
 | `aegis review` | `--packet` · `--stamp [--require-test]` · `--verify-stamp` `--reviewer` | 打包只读审查上下文、签发/验证 Diff SHA-256 防篡改印章 |
-| `aegis learn` | `add [--forbid --pair --freeze --paths --tags --domain --project\|--global]` · `match` · `list` · `promote <id>` · `remove <id>` | 双层自进化经验库（五维精准匹配召回 + 自动防宽泛正则爆炸与防 `.aegis/` 自锁） |
+| `aegis learn` | `add [--forbid --pair --freeze --paths --tags --domain --project\|--global]` · `match` · `list` · `show <id>` · `promote <id>` · `remove <id>` | 双层自进化经验库（五维精准匹配召回 + 自动防宽泛正则爆炸与防 `.aegis/` 自锁） |
 | `aegis hook` | `pre-tool-use` · `session-start` · `pre-invocation` · `user-prompt-submit` · `stop` (`--host antigravity\|claude\|gemini\|cline\|exit2`) | 多协议生命周期与工具拦截标准输入输出/退出码 2 适配器 |
-| `aegis doctor` | `--json` `--home <dir>` | 只读诊断三端挂载、生命周期防失忆钩子、12 类密钥脱敏风险与沙盒 |
+| `aegis doctor` | `--json` `--home <dir>` | 只读检查本机宿主挂载和工具状态 |
+| `aegis doctor --repo` | `--cwd <dir>` `--json` `--format text\|json\|github` | 只读检查接入 Aegis 的仓库，无需全局安装 |
+
+#### 在本地和 CI 中读取诊断
+
+```bash
+aegis check --all --json
+aegis doctor --repo --format github
+aegis learn show L-xxxxxxxx --global --json
+```
+
+- `check` 和 `doctor --repo` 默认输出文本，`--json` 等同于 `--format json`。在 JSON 模式下，标准输出只有一个对象，包含 `version`、`ok`、`mode`、`summary`、`diagnostics`，以及 `changedFiles` 或 `checkedFiles`。成功解析基准时另有 `range.from` 和 `range.to` 两个完整提交 SHA。
+- 每条诊断提供 `ruleId`、`severity`、`file`、`line`、`message`。行号从 1 开始，暂存检查使用暂存版本的行号。无法确定单个文件或行号时，对应字段为 `null`。JSON 和 [GitHub Actions 标注](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#setting-an-error-message)省略源码片段和外部扫描日志。命中已保存的禁用模式时，可用诊断中的 `aegis learn show <id>` 在本地查看详情。
+- 检查通过返回 0，检查未通过返回 1，冲突的范围或输出参数返回 2。启用 `--strict-warnings` 后，仅有警告也会返回 1，诊断级别仍为 `warning`。
+- `doctor --repo` 面向已运行 `aegis init` 的项目。它检查根 `AGENTS.md`、`.guardrails.json` 的 JSON 和禁用正则、已有规则卡指向根文件的链接以及经验文档引用。旧版 Cline 用户可将 `.clinerules/00-aegis.md` 中的链接改为 `../AGENTS.md`，其余自定义内容可保留。
+- `learn show` 默认优先查看项目经验，另可用 `--global` 或 `--project` 限定范围。找不到 ID 时返回 1。该命令读取单条脱敏详情，不修改经验库。
 
 ### 6.2 `.guardrails.json` 全字段配置字典
 
@@ -460,6 +477,8 @@ import {
   createOpenCodePlugin,
   saveHandoff,
   runGuardrailsCheck,
+  getLearnedRule,
+  runRepoDoctor,
   validateCommitMessage,
   scanArchitectureContent,
   detectCircularDependencies,
@@ -478,21 +497,14 @@ import {
 
 ## 七、同类开源方案横向对比
 
-### 为什么不做成重型 MCP Server，而采用「零依赖 Node.js CLI + 原生多端薄壳」？
-1. **`0` Token 底座税**：MCP 工具每轮对话都要挂载冗长 JSON Schema；而且许多只读审查子代理（`inheritMcp: false`）与 `/swarm` 工人**压根不挂载外部 MCP**。本地 CLI 只在写前钩子或显式触发时毫秒跑完，平常对话 `0` 上下文占用。
-2. **一处源码，全平台无差别**：Antigravity、Claude Code、Codex CLI、Cursor 终端、Git `pre-commit` 与 GitHub Actions CI 调用的是同一套引擎。
+| 开发任务 | 其他项目的做法 | Aegis 的选择与边界 |
+| :--- | :--- | :--- |
+| 减少会话中重复出现的长文本 | [Claude-Mem](https://docs.claude-mem.ai/usage/search-tools) 和 [Engram](https://github.com/Gentleman-Programming/engram#for-agents) 先返回检索结果，按 ID 读取详情 | 会话启动最多展示 4 条经验，刷新最多 2 条。每条预览最多 120 字节。用 `aegis learn show <id>` 读取已保存的经验，数据留在项目或个人规则库内 |
+| 发现配置偏差 | [Rulesync](https://rulesync.dyoshikawa.com/guide/dry-run) 用 `generate --check` 检查生成结果，[Ruler](https://github.com/intellectronica/ruler) 分开管理生成文件和用户内容 | `doctor --repo` 检查配置与引用是否有效，允许团队修改正文。它只检查已存在且带 Aegis 标题的适配器规则卡，不推断团队选用了哪些宿主 |
+| 选择增量范围 | [pre-commit](https://pre-commit.com/#pre-commit-run) 支持按 Git 引用选择文件，[reviewdog](https://github.com/reviewdog/reviewdog#filter-mode) 区分新增行与整文件 | 用 `check --base <ref>` 检查从分叉点到当前提交的差异。行级规则给出变更后文件中的行号，架构和跨文件检查保留文件级或仓库级结论 |
+| 在编辑器和 CI 定位问题 | [Ruff](https://docs.astral.sh/ruff/tutorial/) 展示规则编号和源码位置，[agnix](https://github.com/agent-sh/agnix) 可生成 GitHub 标注 | `check` 与 `doctor --repo` 输出同一套诊断字段，GitHub Actions 直接读取工作流命令。Aegis 自身无需调用 GitHub API |
 
-| 能力维度 | 纯 `AGENTS.md` / `CLAUDE.md` | 单宿主 Claude Hook 脚本 | `dependency-cruiser` / `tach` | `gitleaks` + `lefthook` | **Aegis（神盾）** |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **写盘前 `<5ms` 拦错 (`PreToolUse`)** | ✕（长对话必忘） | ✓（仅 1 个宿主） | ✕（仅事后扫描） | ✕（仅提交时） | **✓ Antigravity + Claude + Codex** |
-| **新窗口 / 历史长对话 / 压缩防失忆** | ✕（跨窗断片、长聊必忘） | 少见（或每轮硬塞破缓存） | ✕ | ✕ | **✓ SessionStart + 状态脉冲 + Stop + handoff** |
-| **国内外全生态覆盖与零底座税** | 靠手动同步多份文件 | 仅 1~2 个 CLI | 单语言生态依赖 | 二进制工具 | **✓ 15+ 国内外 Agent（4 通道 · 0 `npm` 依赖）** |
-| **抗软链 / Shell `>` / 护栏自改防作弊** | ✕ | 多半缺失 | ✕ | ✕ | **✓ 全链路穿透镜检查** |
-| **跨语言整洁架构 + 别名 + 环路 + `query/` 豁免** | ✕ | ✕ | ✓（各自单语言） | ✕ | **✓ Go/TS/Py 零依赖内置** |
-| **老项目 `Baseline` 债务缩减棘轮** | ✕ | ✕ | ✓ | ✕ | **✓ `.aegis/baseline.json`** |
-| **12 类密钥防回显脱敏 (`REDACTED`)** | ✕ | 少见（常泄漏原文） | ✕ | ✓（需配过滤避免假 Key 误报） | **✓ 内置防占位符误报 + 全脱敏** |
-| **任务动态锁 + 实测绑定 + 写审印章** | ✕ | ✕ | ✕ | ✕ | **✓ `task lock/verify` + SHA-256 印章** |
-| **运行时外部依赖与安全外联** | 0 依赖 | 维护脆弱 | 各自独立生态依赖 | 二进制工具 | **✓ 0 `npm` 依赖 · OS 内核断网笼** |
+这些工具提供了设计参考。Aegis 运行时只依赖 Node.js 内置模块和本地 Git，以上项目均无需安装。
 
 ---
 
@@ -538,6 +550,7 @@ Aegis 提供**“可审计的合规逃生舱”**，绝不允许无理由静默�
 ```text
 aegis/
 ├── bin/aegis.mjs                      # 【CLI 总调度】check / check-commit / task / baseline / review / learn / init / doctor
+├── bin/diagnostics.mjs                # 终端、JSON 和 GitHub Actions 诊断输出
 ├── core/                              # 【零依赖核心引擎】纯 Node.js >= 20 标准库，0 第三方依赖，0 内部环路
 │   ├── hook-router.mjs                #   ├── [事中硬拦] 5 方言自适应 + 护栏自保护 + 软链穿透 + Shell旁路 + Git分词
 │   ├── agent-adapters.mjs             #   ├── [进程直连] Pi Agent / DeepSeek Harness (DSH) / OpenCode <0.5ms 扩展桥
@@ -556,6 +569,7 @@ aegis/
 │   ├── init-project.mjs               #   ├── [分端接入] 自动嗅探 backend/frontend/fullstack，生成适配卡与隔离子目录卡
 │   ├── install-global.mjs             #   ├── [全局挂载] 安装、合并与移除宿主配置
 │   ├── managed-files.mjs              #   ├── [文件归属] 记录生成文件的哈希，保留用户自行修改的副本
+│   ├── repo-doctor.mjs                #   ├── 只读检查仓库配置和文档链接
 │   └── doctor.mjs                     #   └── [安全巡检] 只读检查三端挂载、12 类密钥脱敏风险与断网沙盒就绪度
 ├── templates/                         # 【跨项目标准库】
 │   ├── ENGINEERING_STANDARD.md        #   ├── 完整《全栈研发、多端协同、分级验收与独立 AI 审查通用规范》手册
@@ -566,6 +580,7 @@ aegis/
 ├── plugin.json & hooks.json           # 【原生插件壳】Antigravity 开箱挂载描述
 ├── rules/ & agents/ & skills/         # 【原生插件资产】全局规则、code-auditor 审查官及三大技能
 └── test/                              # 集成与回归测试
+    ├── cli.test.mjs                   #   ├── 命令行输出、诊断位置、退出码和经验查询
     ├── aegis.test.mjs                 #   ├── 核心规则、任务范围、架构、密钥与基线
     ├── session-memory.test.mjs        #   ├── 会话生命周期与本地、共享交接
     ├── multi-agent.test.mjs           #   ├── 多宿主协议、进程内扩展、安装与卸载

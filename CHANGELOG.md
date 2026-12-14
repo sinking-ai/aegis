@@ -4,6 +4,18 @@ All notable changes to **Aegis (`aegis-guard`)** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `aegis learn show <id>` reads a single redacted lesson from the project or global store. Session previews include lesson IDs and leave room for next steps and the completion reminder.
+- `aegis doctor --repo` checks project configuration, regular expressions, Aegis adapter links and lesson references without modifying the repository.
+- `aegis check` and `aegis doctor --repo` support JSON and GitHub Actions annotations. Line-level checks report the file, line and rule ID. Machine-readable output excludes source excerpts and scanner logs.
+
+### Fixed
+- Cline rule cards now link to the root `AGENTS.md` via `../AGENTS.md`. Removing the last project lesson clears the generated reference while preserving manual edits.
+- Untracked files and baseline scans preserve non-ASCII paths. Git-quoted paths resolve to the correct file even after renaming. Before the first commit, `check --all`, review packets and change hashes account for edits made after staging.
+- Text diagnostics hide invalid configuration contents and redact credentials before shortening source excerpts, including lines that trigger multiple rules.
+
 ## [1.5.1] - 2026-12-14
 
 ### Fixed
