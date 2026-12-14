@@ -1041,17 +1041,23 @@ test('task-scope: 动态任务白名单写前锁、防前缀绕过、子代理�
     unlockTaskScope(repo);
     assert.equal(getTaskScope(repo), null);
 
-    // 5. 实测凭据绑定：CLI `-- node --version` 正常转发，审查包展示已绑定，再改代码自动失效
+    // 5. 实测凭据绑定：CLI `-- node --test` 正常转发，审查包展示已绑定，再改代码自动失效
     fs.writeFileSync(path.join(repo, 'internal/order/domain/order.go'), 'package domain\nconst Version = 2\n');
     execFileSync('git', ['add', 'internal/order/domain/order.go'], { cwd: repo, stdio: 'pipe' });
 
+    fs.writeFileSync(path.join(repo, 'order.test.cjs'), [
+      "const test = require('node:test');",
+      "const assert = require('node:assert/strict');",
+      "test('version', () => assert.match(require('node:fs').readFileSync('internal/order/domain/order.go', 'utf8'), /Version = [23]/));",
+    ].join('\n'));
+    execFileSync('git', ['add', 'order.test.cjs'], { cwd: repo, stdio: 'pipe' });
     const missingVerify = runGuardrailsCheck(repo, { staged: true, requireTest: true, runExternalCli: false });
     assert.equal(missingVerify.ok, false);
     assert.ok(missingVerify.errors.some((e) => e.includes('未通过真实验收凭据校验')));
 
     execFileSync(
       'node',
-      [cliPath, 'task', 'verify', '--cwd', repo, '--', 'node', '--version'],
+      [cliPath, 'task', 'verify', '--cwd', repo, '--', 'node', '--test', 'order.test.cjs'],
       { encoding: 'utf8' }
     );
     assert.equal(checkTaskVerification(repo, { staged: true }).valid, true);
@@ -1070,10 +1076,10 @@ test('task-scope: 动态任务白名单写前锁、防前缀绕过、子代理�
 
     // 顺带验证编程导出的 lock/record 也可直接调用
     lockTaskScope(repo, { allow: ['internal/order/domain'] });
-    const rec = recordTaskVerification(repo, { command: 'node -e "process.exit(0)"' });
+    const rec = recordTaskVerification(repo, { command: 'node --test order.test.cjs' });
     assert.equal(rec.ok, true);
     const { stamp } = writeReviewStamp(repo, { staged: true, requireTest: true });
-    assert.equal(stamp.verifiedCommand, 'node -e "process.exit(0)"');
+    assert.equal(stamp.verifiedCommand, 'node --test order.test.cjs');
     assert.equal(verifyReviewStamp(repo, { staged: true }).valid, true);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });

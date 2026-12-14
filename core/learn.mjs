@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { DEFAULT_FROZEN_PATHS } from './default-paths.mjs';
 import { resolveRepoRoot } from './git-utils.mjs';
-import { syncManagedFile } from './managed-files.mjs';
+import { canWriteRegularFile, syncManagedFile } from './managed-files.mjs';
 import { redactSecrets } from './secret-guard.mjs';
 
 export const LEARNED_DOMAINS = Object.freeze([
@@ -69,9 +71,19 @@ function readJsonForUpdate(filePath, fallback) {
 
 function loadStoreForUpdate(target, cwd, homeDir) {
   const paths = getStorePaths(target, cwd, homeDir);
+  const root = target === 'global' ? resolveHomeDir(homeDir) : resolveRepoRoot(cwd);
+  for (const file of [paths.registryPath, paths.guardrailsPath, paths.lessonsPath]) {
+    if (!canWriteRegularFile(root, file)) {
+      throw new Error(`保留链接或非普通文件，未更新经验库：${file}`);
+    }
+  }
   const registry = readJsonForUpdate(paths.registryPath, { version: 1, rules: [] });
   if (!Array.isArray(registry.rules) || !registry.rules.every(isObject)) {
     throw new Error(`${paths.registryPath} 的 rules 必须是对象数组。`);
+  }
+  const managed = registry.managedFrozenPaths;
+  if (managed !== undefined && (!Array.isArray(managed) || !managed.every((p) => typeof p === 'string'))) {
+    throw new Error(`${paths.registryPath} 的 managedFrozenPaths 必须是字符串数组。`);
   }
   const guard = readJsonForUpdate(paths.guardrailsPath, {});
   for (const key of ['pairedSync', 'learnedForbidPatterns', 'frozenPaths']) {
@@ -81,7 +93,7 @@ function loadStoreForUpdate(target, cwd, homeDir) {
       throw new Error(`${paths.guardrailsPath} 的 ${key} 数组格式错误。`);
     }
   }
-  return { paths, registry, guard };
+  return { paths, registry, guard, previousRules: [...registry.rules] };
 }
 
 function normalizePairedSync(raw) {
@@ -227,6 +239,16 @@ const MOUNTED_HOST_INSTRUCTION_FILES = [
   ['.config', 'opencode', 'AGENTS.md'],
 ];
 
+function readMountedInstructions(homeDir, mdPath) {
+  if (!canWriteRegularFile(homeDir, mdPath) || !fs.existsSync(mdPath)) return null;
+  try {
+    const raw = fs.readFileSync(mdPath, 'utf8');
+    return raw.includes('GLOBAL_AGENTS.md') ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
 function syncMountedHostLessons(homeDir, lessonsContent) {
   const resolvedHome = resolveHomeDir(homeDir);
   const agyRulesDir = path.join(resolvedHome, '.gemini', 'config', 'plugins', 'aegis', 'rules');
@@ -241,15 +263,8 @@ function syncMountedHostLessons(homeDir, lessonsContent) {
   const customRefLine = `@${path.join(resolvedHome, '.aegis', 'custom', 'GLOBAL_LESSONS.md')}`;
   for (const segments of MOUNTED_HOST_INSTRUCTION_FILES) {
     const mdPath = path.join(resolvedHome, ...segments);
-    if (!fs.existsSync(mdPath)) continue;
-    let raw = '';
-    try {
-      raw = fs.readFileSync(mdPath, 'utf8');
-    } catch {
-      continue;
-    }
-    // Only sync hosts where Aegis is actually mounted
-    if (!raw.includes('GLOBAL_AGENTS.md')) continue;
+    const raw = readMountedInstructions(resolvedHome, mdPath);
+    if (raw === null) continue;
 
     if (lessonsContent) {
       if (!raw.includes(customRefLine)) {
@@ -271,7 +286,7 @@ function syncMountedHostLessons(homeDir, lessonsContent) {
 }
 
 function syncProjectLessonsRef(agentsPath, hasLessons) {
-  if (!fs.existsSync(agentsPath)) return false;
+  if (!canWriteRegularFile(path.dirname(agentsPath), agentsPath) || !fs.existsSync(agentsPath)) return false;
   const raw = fs.readFileSync(agentsPath, 'utf8');
   let next;
   if (hasLessons) {
@@ -290,58 +305,77 @@ function syncProjectLessonsRef(agentsPath, hasLessons) {
   return true;
 }
 
-function syncLearnedArtifacts(target, cwd, homeDir, store, removedRule = null) {
-  const { paths, registry, guard } = store;
-  const { rules } = registry;
-  const filesUpdated = [];
-
-  fs.mkdirSync(paths.baseDir, { recursive: true });
-  fs.writeFileSync(
-    paths.registryPath,
-    JSON.stringify(registry, null, 2) + '\n',
-    'utf8'
-  );
-  filesUpdated.push(paths.registryPath);
-
-  // 1. 同步 LESSONS.md / GLOBAL_LESSONS.md
-  const lessonsContent = renderLessonsMarkdown(target, rules);
-  if (lessonsContent) {
-    fs.writeFileSync(paths.lessonsPath, lessonsContent, 'utf8');
-    filesUpdated.push(paths.lessonsPath);
-  } else if (fs.existsSync(paths.lessonsPath)) {
-    fs.rmSync(paths.lessonsPath, { force: true });
-    filesUpdated.push(paths.lessonsPath);
+function syncFrozenPaths(target, { registry, guard }, removedRule) {
+  const required = new Set(registry.rules.map((rule) => rule.frozenPath).filter(Boolean));
+  const managed = new Set(registry.managedFrozenPaths);
+  const frozen = guard.frozenPaths ?? (target === 'project' ? [...DEFAULT_FROZEN_PATHS] : []);
+  // A path may predate its lesson. Only remove paths actually added by learn.
+  const removed = removedRule?.frozenPath;
+  if (removed && !required.has(removed) && managed.delete(removed)) {
+    const index = frozen.indexOf(removed);
+    if (index !== -1) frozen.splice(index, 1);
   }
-
-  if (target === 'global') {
-    filesUpdated.push(...syncMountedHostLessons(homeDir, lessonsContent));
-  } else {
-    const agentsPath = path.join(resolveRepoRoot(cwd), 'AGENTS.md');
-    if (syncProjectLessonsRef(agentsPath, Boolean(lessonsContent))) filesUpdated.push(agentsPath);
+  for (const file of required) {
+    if (!frozen.includes(file)) {
+      frozen.push(file);
+      managed.add(file);
+    }
   }
+  if (managed.size) registry.managedFrozenPaths = [...managed];
+  else delete registry.managedFrozenPaths;
+  if (required.size || target === 'global') guard.frozenPaths = frozen;
+}
 
-  // 2. 同步物理拦截规则到 .guardrails.json 或 ~/.aegis/custom/global-guardrails.json
-  guard.learnedForbidPatterns = rules
-    .filter((r) => Boolean(r.forbidPattern))
-    .map((r) => ({
+function generatedPatterns(rules) {
+  const patterns = new Map();
+  for (const r of rules) {
+    if (!r.forbidPattern) continue;
+    patterns.set(r.id, {
       id: r.id,
       domain: r.domain,
       title: r.title,
       reason: r.reason,
       pattern: r.forbidPattern,
       ...(Array.isArray(r.paths) && r.paths.length > 0 ? { paths: r.paths } : {}),
-    }));
+    });
+  }
+  return patterns;
+}
 
-  const currentIds = new Set(rules.map((r) => r.id));
-  const preservedPaired = Array.isArray(guard.pairedSync)
-    ? guard.pairedSync.filter((p) => !p.learnedId || currentIds.has(p.learnedId))
-    : [];
-  for (const r of rules) {
+function syncPatterns({ guard, paths, registry, previousRules }) {
+  const { rules } = registry;
+  const previous = generatedPatterns(previousRules);
+  const pending = generatedPatterns(rules);
+  const merged = [];
+  for (const current of guard.learnedForbidPatterns || []) {
+    const before = previous.get(current.id);
+    const after = pending.get(current.id);
+    if (isDeepStrictEqual(current, before)) {
+      if (after) merged.push(after);
+    } else if (isDeepStrictEqual(before, after) || isDeepStrictEqual(current, after)) {
+      merged.push(current);
+    } else {
+      throw new Error(`${paths.guardrailsPath} 的 learnedForbidPatterns 有手动修改，请先核对冲突规则。`);
+    }
+    pending.delete(current.id);
+  }
+  guard.learnedForbidPatterns = merged.concat([...pending.values()]);
+}
+
+function syncPaired({ guard, paths, registry }, removedRule) {
+  const preservedPaired = (guard.pairedSync || []).filter((pair) => {
+    if (!removedRule?.pairedSync || pair.learnedId !== removedRule.id) return true;
+    if (!isDeepStrictEqual(pair, { ...removedRule.pairedSync, learnedId: removedRule.id })) {
+      throw new Error(`${paths.guardrailsPath} 的 pairedSync 有手动修改，请先核对冲突规则。`);
+    }
+    return false;
+  });
+  for (const r of registry.rules) {
     if (!r.pairedSync) continue;
     const already = preservedPaired.some(
-      (p) =>
-        p.whenModified === r.pairedSync.whenModified &&
-        p.requireNoticeOrUpdated === r.pairedSync.requireNoticeOrUpdated
+      (p) => p.learnedId === r.id ||
+        (p.whenModified === r.pairedSync.whenModified &&
+         p.requireNoticeOrUpdated === r.pairedSync.requireNoticeOrUpdated)
     );
     if (!already) {
       preservedPaired.push({ ...r.pairedSync, learnedId: r.id });
@@ -350,15 +384,43 @@ function syncLearnedArtifacts(target, cwd, homeDir, store, removedRule = null) {
   if (preservedPaired.length > 0 || Array.isArray(guard.pairedSync)) {
     guard.pairedSync = preservedPaired;
   }
+}
 
-  // Keep manually configured paths in both project and global stores.
-  const frozen = new Set(guard.frozenPaths);
-  if (removedRule?.frozenPath) frozen.delete(removedRule.frozenPath);
-  for (const rule of rules) {
-    if (rule.frozenPath) frozen.add(rule.frozenPath);
+function syncLearnedArtifacts(target, cwd, homeDir, store, removedRule = null) {
+  const { paths, registry, guard, previousRules } = store;
+  const filesUpdated = [];
+  const lessonsContent = renderLessonsMarkdown(target, registry.rules);
+  const previousContent = renderLessonsMarkdown(target, previousRules);
+  const exists = fs.existsSync(paths.lessonsPath);
+  const updateLessons = previousContent !== lessonsContent || (lessonsContent && !exists);
+  if (updateLessons && exists) {
+    const existing = fs.readFileSync(paths.lessonsPath, 'utf8').replace(/\r\n/g, '\n');
+    if (!previousContent || existing !== previousContent.replace(/\r\n/g, '\n')) {
+      throw new Error(`${paths.lessonsPath} 有手动修改，已保留原文件。请先移出手写内容再重试。`);
+    }
   }
-  if (frozen.size || guard.frozenPaths || target === 'global') {
-    guard.frozenPaths = [...frozen];
+  syncFrozenPaths(target, store, removedRule);
+  syncPatterns(store);
+  syncPaired(store, removedRule);
+
+  fs.mkdirSync(paths.baseDir, { recursive: true });
+  fs.writeFileSync(paths.registryPath, JSON.stringify(registry, null, 2) + '\n', 'utf8');
+  filesUpdated.push(paths.registryPath);
+
+  if (updateLessons) {
+    if (lessonsContent) {
+      fs.writeFileSync(paths.lessonsPath, lessonsContent, { flag: exists ? 'w' : 'wx' });
+      filesUpdated.push(paths.lessonsPath);
+    } else if (exists) {
+      fs.unlinkSync(paths.lessonsPath);
+      filesUpdated.push(paths.lessonsPath);
+    }
+    if (target === 'global') {
+      filesUpdated.push(...syncMountedHostLessons(homeDir, lessonsContent));
+    } else {
+      const agentsPath = path.join(resolveRepoRoot(cwd), 'AGENTS.md');
+      if (syncProjectLessonsRef(agentsPath, Boolean(lessonsContent))) filesUpdated.push(agentsPath);
+    }
   }
 
   fs.mkdirSync(path.dirname(paths.guardrailsPath), { recursive: true });

@@ -84,6 +84,8 @@ aegis doctor --repo        # 只读检查仓库规则、链接和正则配置
 aegis baseline --save      # [存量老项目可选] 锁定现有历史旧债为 Baseline：老债豁免，新债零容忍
 ```
 
+`init` 默认保留现有文件和 Git 钩子设置。先用 `aegis init --dry-run` 预览，确认可替换后再使用 `--force`。`learn` 在写入前检查配置及经验库，遇到损坏的 JSON 或与手动编辑冲突的内容会停止写入。
+
 <details>
 <summary>更多部署方式：仅装 Antigravity 原生插件 / 纯仓库团队共享 / GitHub Actions CI 工作流模板</summary>
 
@@ -93,7 +95,7 @@ git clone https://github.com/sinking-ai/aegis.git ~/.gemini/config/plugins/aegis
 ```
 
 #### 方式 B：不装全局插件，纯仓库级团队共享（Cursor / Windsurf / CI 通用）
-在仓库内运行一次 `node /path/to/aegis/bin/aegis.mjs init` 后，将生成的 `AGENTS.md`（及全栈 `server/AGENTS.md`、`web/AGENTS.md`）、`.guardrails.json`、`.githooks/` 与 `.ast-grep/` 提交入库；团队其他成员只需执行：
+在仓库内运行 `aegis init` 后，将生成的 `AGENTS.md`、子目录规则、`.guardrails.json`、`.githooks/` 与 `.ast-grep/` 提交入库。团队成员审阅脚本、确认可以切换钩子目录后再运行下面的命令。
 ```bash
 git config core.hooksPath .githooks
 ```
@@ -122,7 +124,7 @@ jobs:
       - run: node /tmp/aegis/bin/aegis.mjs baseline --check
 ```
 
-请在干净的检出目录中运行 `--base`。它忽略未跟踪文件，已跟踪文件有未提交修改、引用无效或找不到共同祖先时会报错。审查印章和测试凭据仅绑定本地改动，不能用于验证提交范围。若通过参数或项目配置强制要求这两项中的任一项，`--base` 会报错。请在提交前用 `--staged` 完成本地凭据校验。
+在干净的检出目录中运行 `--base`。它忽略未跟踪文件，已跟踪文件有未提交修改、引用无效或找不到共同祖先时会报错。请在提交前用 `--staged` 校验普通测试凭据和审查印章，`--base` 与这两项要求不兼容。使用 `check --base <ref> --require-regression` 时，先在当前检出目录以 `git merge-base <ref> HEAD` 得到的提交为基准完成 `task verify --regression`。凭据必须匹配该共同祖先及当前快照。
 
 </details>
 
@@ -161,7 +163,7 @@ jobs:
 | **3. 报错日志反向污染上下文** | 传统扫描器直接打印命中密钥的代码行，会把生产凭据重新送进 LLM 对话历史与云端日志 | **`secret-guard.mjs` 全程 `REDACTED` 脱敏**，任何报错与审计包绝不输出明文密钥 |
 | **4. 单会话自我审查偏见** | 让刚写完代码的同一个 Agent 原地做 Code Review，模型会用自己的错误前提去合理化解释 Bug | **写审物理隔离**：无写工具的 `code-auditor` + **Diff SHA-256 防篡改印章** + **实测凭据绑定** |
 
-### 真实终端拦截与放行实录
+### 终端拦截与放行示例
 
 ```text
 # [场景 1] PreToolUse 写盘前拦截：domain 层通过 TS 路径别名逆向依赖数据库 + 跨出本次任务白名单
@@ -185,7 +187,7 @@ $ aegis check --staged
 
 # [场景 4] 合规交付闭环：绑定真实测试凭据 + 独立只读审查盖章 + 解锁边界
 $ aegis task verify -- npm test
-[VERIFIED] 已将实测通过凭据绑定到工作区快照: .git/.aegis-verify.json (snapshot=9a4e1c20b7f1)
+[VERIFIED] 通过 3 项测试，凭据已绑定到工作区快照: .git/.aegis-verify.json (snapshot=9a4e1c20b7f1)
 $ aegis check --staged --require-test
 [PASS] aegis 门禁检查通过 (检查文件数: 3)
 [INFO] 实测凭据有效 (cmd="npm test")
@@ -242,8 +244,25 @@ $ aegis task unlock
 - **零仓库污染 + 多 Worktree 并发隔离**：`aegis task lock` 与 `aegis task verify` 的状态文件全部自动存入当前仓/Worktree 对应的 `.git/.aegis-task-scope.json` 与 `.git/.aegis-verify.json`（经 `git rev-parse --git-dir` 解析），永不弄脏 `git status`，且多个 `git worktree` 并行互不打架。
 - **严格边界匹配防前缀绕过**：配置 `--allow internal/order/domain` 时，精准校验 `path === rule || path.startsWith(rule + '/')`，彻底堵死 `internal/order/domain_extra/hack.go` 之类的前缀匹配漏洞。
 - **子代理抗篡改隔离**：派发子代理或 Swarm Worker 时传入 `AEGIS_ALLOWED_PATHS` + `AEGIS_SUBAGENT_LOCK=1`，`PreToolUse` 会直接拒绝该子代理自己执行 `aegis task unlock` 或修改 `.guardrails.json`。
-- **实测通过凭据绑定**：`aegis task verify -- <cmd>` 在工作区运行测试。命令成功且运行前后的工作区快照一致时才签发凭据。快照包含 Git 未忽略的未跟踪文件。
-- **先测试再暂存**：`aegis check --staged --require-test` 只接受与测试快照一致的暂存内容。可以在测试后暂存相同内容。若只暂存部分修改，或遗漏测试时使用的新文件，检查会失败。加上 `aegis task verify --staged -- <cmd>` 中的 `--staged` 可在运行测试前检查两者是否一致。旧版凭据需要重新验证。
+- `aegis task verify -- <cmd>` 在工作区运行一条测试命令。命令成功、默认至少 1 项通过且 0 项失败、前后快照一致时，才签发 **v3 测试凭据**。支持 Node TAP/spec、pytest、`go test -v`、Cargo、Jest 和 Vitest 的常见报告。空脚本、全跳过或无法识别的报告不会获得凭据。重跑会先清除旧凭据，旧版凭据需重新验证。
+- 快照包含 Git 未忽略的未跟踪文件。显式指定的测试文件必须是快照内的普通文件。可先测试再暂存相同内容。`aegis check --staged --require-test` 会拒绝漏掉文件或仅暂存部分改动的版本。`aegis task verify --staged -- <cmd>` 可在测试前核对两者是否一致。
+
+#### 验证修复前失败、修复后通过
+
+以下示例假设 `HEAD` 是你信任的修复前提交，修复和回归测试尚未提交。在仓库根目录执行，`--test-files` 用逗号列出命令指定的测试文件和相对基准有改动的全部测试文件。
+
+```bash
+aegis task verify --regression HEAD --test-files test/refund.test.mjs -- node --test test/refund.test.mjs
+git add src/refund.mjs test/refund.test.mjs
+aegis check --staged --require-regression
+aegis review --packet
+# 独立审查通过后再盖章
+aegis review --stamp --require-regression --reviewer code-auditor
+```
+
+Aegis 用临时索引导出基准，复制指定的当前测试文件，在临时目录与工作区依次运行同一命令。它不会切换当前分支或自动安装依赖。测试命令使用本机权限和环境，只运行你信任的代码与命令。
+
+基准必须有可识别的失败用例，当前运行须以相同名称逐一通过。Node 和 pytest 需识别到断言失败，建议使用 `node --test` 或 `pytest -v`。Go 按 `go test -v` 的具名 PASS/FAIL 匹配。缺少依赖、启动出错、改名或仅有总数都无法证明修复。凭据记录基准提交和匹配数，仍需审查断言是否覆盖实际缺陷。
 
 ### 3.4 分端静态红线、12 类脱敏密钥引擎与内核断网沙盒（[verify-guardrails.mjs](./core/verify-guardrails.mjs) + [secret-guard.mjs](./core/secret-guard.mjs) + [offline-runner.mjs](./core/offline-runner.mjs)）
 
@@ -252,6 +271,31 @@ $ aegis task unlock
 - **前端红线**：业务 TS 禁裸 `: any` / `as any`（带 `reason:` 说明除外）、`pages/` & `components/` 禁绕过 `services/` 裸调 `fetch` / `axios`、禁向 `document.body` 挂载全局 `MutationObserver`、告警 `dangerouslySetInnerHTML` / `v-html` 与内联 `display: 'none'` 假删、禁 `username` 等于 `'admin'` 硬编码。
 - **12 类脱敏凭据引擎**：覆盖 OpenAI (`sk-proj-`)、Anthropic (`sk-ant-`)、GitHub (`ghp_/gho_/github_pat_`)、GitLab (`glpat-`)、Slack (`xox[baprs]-`)、Stripe (`sk_live_`)、Google (`AIza...`)、AWS (`AKIA...`)、阿里云 (`LTAI...`)、私钥块以及带密码的 PostgreSQL/MySQL/MongoDB/Redis 连接串 URI；自动豁免 `EXAMPLE` / `DUMMY` / `localhost` 测试桩与带说明理由的 `aegis:allow-secret reason: ...` / `gitleaks:allow reason: ...` 行内注解；所有报错与 `doctor` 报告全部脱敏为 `sk-p****[REDACTED]` / `:****@`。
 - **OS 内核级断网笼**：调度外部 `gitleaks` / `ast-grep` / `squawk` / `ruff` 时注入 `DO_NOT_TRACK=1`、`GOPROXY=off`、`TRIVY_DISABLE_TELEMETRY=true`，并在 macOS 启用 `sandbox-exec`（强制 `(deny network-outbound)`）、在 Linux 启用 `unshare -rn` 彻底截断网络外发。
+
+#### 变更检查与适用范围
+
+| 检查 | 默认行为与限制 |
+| :--- | :--- |
+| 存量数据 | `check` 检查受保护文件的删除、移走、清空或类型替换。已有 JSON 还会检查解析失败、对象字段丢失及数组缩短。等长数组的元素变化需要人工核对。写前钩子会拒绝有损 JSON 覆盖，替换已有非空非 JSON 文件需确认。局部编辑由后续差异检查核对。 |
+| 异常处理 | 对 JS/TS、Go、Python 中改动过的常见异常分支，空处理或直接返回成功默认报错。若确需忽略，在对应分支内用 `reason:` 或 `原因:` 注释说明具体理由。 |
+| 测试内容 | `check` 标记改动中的空测试和仅含明显恒真断言的常见 JS/TS、Python 用例。`task verify` 也会检查指定测试文件，未显式指定时检查仓库中识别出的测试文件。 |
+| 重复与复杂度 | JS/TS、Go、Python 业务代码中，含新增行的连续 10 行有效代码重复，或新增分支所在函数的估算复杂度超过 15，默认告警。未改动的参考源码预算为 8 MiB，超出后只比较已加载内容。该检查基于词法分析，跳过测试和常见生成物。 |
+| 接口契约 | 配置 `contractChecks` 后，任一端或 `.guardrails.json` 变动会比较两侧声明。`aegis doctor --repo` 核对全部配置项。缺少文件、找不到声明或语法不支持都会报错。 |
+
+将下列片段合并到 `.guardrails.json`，再运行 `aegis doctor --repo`。路径相对仓库根目录。
+
+```json
+{
+  "contractChecks": [{
+    "frontend": { "file": "web/order.ts", "type": "Order" },
+    "backend": { "file": "api/openapi.json", "pointer": "/components/schemas/Order" }
+  }]
+}
+```
+
+例如，TS 的 `interface Order { /** @unit cent */ amount: number }` 对应 JSON 对象的 `"required": ["amount"]` 和 `"properties": {"amount": {"type": "integer", "x-unit": "cent"}}`。也可将后端改为 `{"file":"api/order.go","type":"Order"}`，用 Go 字段标签 `json:"amount" unit:"cent"` 明确单位。
+
+检查字段、必填、可空、类型、枚举和显式单位。TS `number` 兼容 JSON `integer` 和 `number`。支持简单 TS `interface` / `type`、Go JSON 结构体和本地 JSON Schema / OpenAPI JSON。省略 `pointer` 表示根对象，`$ref` 仅限同一文档。跨文件类型、YAML 和复杂派生类型不在支持范围内。单位换算与业务规则仍需测试验证。
 
 ### 3.5 写审物理隔离、防注入只读审查官与 SHA-256 印章（[code-auditor.md](./agents/code-auditor.md) + [review-pack.mjs](./core/review-pack.mjs)）
 
@@ -320,7 +364,7 @@ $ aegis task unlock
 aegis task lock --name "order-refund" --allow "internal/order/domain,internal/order/ports,internal/order/usecase"
 
 # 2. 从里往外实现 Domain + Ports + UseCase 后，运行测试并把通过凭据绑定到当前 Diff
-aegis task verify -- go test ./internal/order/...
+aegis task verify -- go test -v ./internal/order/...
 
 # 3. 暂存改动并运行断网门禁 + 提交报文预检
 git add internal/order/
@@ -382,13 +426,13 @@ aegis learn list
 | :--- | :--- | :--- |
 | `aegis install-global` | `--targets auto\|all\|<list>` `--dry-run` `--home <dir>` | 默认配置 Antigravity、Claude Code 和 Codex，其他宿主按检测结果接入。可用 `--targets codex` 限定目标 |
 | `aegis uninstall-global` | `--dry-run` `--home <dir>` | 移除挂载与托管扩展，保留个人经验库和用户维护的审查代理文件 |
-| `aegis init` | `--scope auto\|backend\|frontend\|fullstack` `--adapters auto\|all\|none\|<list>` `--force` | 按端纯净裁剪 `AGENTS.md`、`.guardrails.json`、AST 与 `.githooks/*`（可按需生成 Trae/Qoder/灵码/CodeBuddy/Comate/Cline/Aider/Pi/OpenCode 薄指针） |
-| `aegis task` | `lock --allow --forbid --name` · `status` · `unlock` · `verify -- <cmd>` | 动态白名单写前锁 + `.git/.aegis-verify.json` Diff 绑定实测凭据 |
+| `aegis init` | `--scope auto\|backend\|frontend\|fullstack` `--adapters auto\|all\|none\|<list>` `--dry-run` `--force` | 按项目类型生成 `AGENTS.md`、`.guardrails.json`、AST 规则、Git 钩子和可选的 IDE 规则卡 |
+| `aegis task` | `lock --allow --forbid --name` · `status` · `unlock` · `verify [--staged] [--regression <ref> --test-files <path[,path]>] -- <cmd>` | 限定修改范围，运行测试并记录绑定快照的 v3 凭据 |
 | `aegis handoff` | `save [--summary --done --next --notes --shared]` · `show [--json]` · `clear` | 保存/查看/清理跨窗口与压缩恢复进度胶囊（自动脱敏密钥） |
 | `aegis baseline` | `--save [--force]` · `--shrink` · `--check` `--json` | 存量历史债务基线棘轮（只准缩减不准膨胀） |
-| `aegis check` | `--staged` / `--all` / `--base <ref>` · `--json` `--format text\|json\|github` `--strict-warnings` `--strict-stamp` `--require-test` `--no-external` | 默认检查暂存区。`--all` 检查本地改动及未跟踪文件。`--base` 检查从共同祖先到 `HEAD` 的已提交变更 |
+| `aegis check` | `--staged` / `--all` / `--base <ref>` · `--json` `--format text\|json\|github` `--strict-warnings` `--strict-stamp` `--require-test` `--require-regression` `--no-external` | 默认检查暂存区。`--all` 检查本地改动及未跟踪文件。`--base` 检查从共同祖先到 `HEAD` 的已提交变更 |
 | `aegis check-commit` | `--file <path>` / `--message <text>` | `<type>(<scope>): <subject>` 格式 + 反水词 + `refactor+fix` 混提校验 |
-| `aegis review` | `--packet` · `--stamp [--require-test]` · `--verify-stamp` `--reviewer` | 打包只读审查上下文、签发/验证 Diff SHA-256 防篡改印章 |
+| `aegis review` | `--packet` · `--stamp [--require-test] [--require-regression]` · `--verify-stamp` `--reviewer <name>` | 生成审查材料，在盖章前核验所要求的凭据，签发或检查印章 |
 | `aegis learn` | `add [--forbid --pair --freeze --paths --tags --domain --project\|--global]` · `match` · `list` · `show <id>` · `promote <id>` · `remove <id>` | 双层自进化经验库（五维精准匹配召回 + 自动防宽泛正则爆炸与防 `.aegis/` 自锁） |
 | `aegis hook` | `pre-tool-use` · `session-start` · `pre-invocation` · `user-prompt-submit` · `stop` (`--host antigravity\|claude\|gemini\|cline\|exit2`) | 多协议生命周期与工具拦截标准输入输出/退出码 2 适配器 |
 | `aegis doctor` | `--json` `--home <dir>` | 只读检查本机宿主挂载和工具状态 |
@@ -405,7 +449,7 @@ aegis learn show L-xxxxxxxx --global --json
 - `check` 和 `doctor --repo` 默认输出文本，`--json` 等同于 `--format json`。在 JSON 模式下，标准输出只有一个对象，包含 `version`、`ok`、`mode`、`summary`、`diagnostics`，以及 `changedFiles` 或 `checkedFiles`。成功解析基准时另有 `range.from` 和 `range.to` 两个完整提交 SHA。
 - 每条诊断提供 `ruleId`、`severity`、`file`、`line`、`message`。行号从 1 开始，暂存检查使用暂存版本的行号。无法确定单个文件或行号时，对应字段为 `null`。JSON 和 [GitHub Actions 标注](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#setting-an-error-message)省略源码片段和外部扫描日志。命中已保存的禁用模式时，可用诊断中的 `aegis learn show <id>` 在本地查看详情。
 - 检查通过返回 0，检查未通过返回 1，冲突的范围或输出参数返回 2。启用 `--strict-warnings` 后，仅有警告也会返回 1，诊断级别仍为 `warning`。
-- `doctor --repo` 面向已运行 `aegis init` 的项目。它检查根 `AGENTS.md`、`.guardrails.json` 的 JSON 和禁用正则、已有规则卡指向根文件的链接以及经验文档引用。旧版 Cline 用户可将 `.clinerules/00-aegis.md` 中的链接改为 `../AGENTS.md`，其余自定义内容可保留。
+- `doctor --repo` 检查根 `AGENTS.md`、`.guardrails.json` 格式、禁用正则、数据保护路径、测试与质量策略、全部已配置的契约、规则卡链接和经验文档引用。旧版 Cline 用户可将 `.clinerules/00-aegis.md` 中的链接改为 `../AGENTS.md`，其余自定义内容可保留。
 - `learn show` 默认优先查看项目经验，另可用 `--global` 或 `--project` 限定范围。找不到 ID 时返回 1。该命令读取单条脱敏详情，不修改经验库。
 
 ### 6.2 `.guardrails.json` 全字段配置字典
@@ -417,7 +461,14 @@ aegis learn show L-xxxxxxxx --global --json
 | `globalShellPaths` | `string[]` (`["web/src/App.tsx", "web/src/index.css"]`) | 全局共享壳文件，修改前强制弹窗 `force_ask` 确认 |
 | `monolithLineThreshold` / `monolithMaxNetGrowth` | `1500` / `30` | 超过阈值行的存量非锁/非二进制代码文件单次净增上限 |
 | `strictDependencyGate` | `boolean` (`false`) | `true` 时将新增未经审批的 `go.mod`/`package.json`/`requirements.txt` 依赖升级为阻断错误 |
-| `requireReviewStamp` / `requireVerifiedTest` | `boolean` (`false` / `false`) | 设为 `true` 时，`aegis check` 强制要求 `.aegis-stamp` 与 `.aegis-verify.json` 均匹配当前 Diff |
+| `requireReviewStamp` / `requireVerifiedTest` | `false` / `false` | 分别要求 `check` 核验审查印章或普通测试凭据 |
+| `protectedDataPaths` | `["config/", "data/", "settings.json", "config.json"]` | 目录以 `/` 结尾，文件可按路径末尾匹配。自定义列表替换默认值，`[]` 关闭此检查 |
+| `verification.minPassedTests` | `1` | 最少通过用例数，须为正整数 |
+| `verification.allowedCommands` | `[]` | 空列表使用内置测试命令。非空列表按完整命令匹配，如 `["node --test test/refund.test.mjs"]`。仍需提供可识别的报告 |
+| `verification.requireRegression` | `false` | 开启后要求回归凭据。也可单次用 `check --require-regression` 或 `review --stamp --require-regression` |
+| `quality.errorHandling` / `quality.severity` | `"error"` / `"warning"` | 分别控制异常处理、重复与复杂度的级别。可选 `error`、`warning`、`off` |
+| `quality.minDuplicateLines` / `quality.maxComplexity` | `10` / `15` | 最少重复有效行数与函数复杂度上限。设为 `0` 关闭对应检查 |
+| `contractChecks` | `[]` | 按 `frontend`、`backend` 声明配对比较内容，参见 3.4。`pairedSync` 单独检查配对文件是否同时改动 |
 | `architecture.enabled` / `ignoreTests` / `enforceModuleIsolation` / `detectCycles` | `boolean` (默认全 `true`) | 开关整洁架构向内依赖守卫、测试文件豁免、跨模块隔离与跨文件循环依赖检测 |
 | `architecture.layers` | `{ domain, ports, usecase, outer, queryBypass, compositionRoots }` | 支持自定义各层目录名映射（纯前端仓由 `aegis init` 自动裁剪移除） |
 | `architecture.moduleRoots` / `forbiddenTechPackages` | `string[]` | 自定义业务模块根目录名（默认 `modules` / `domains`）与禁止侵入内核的技术框架前缀列表 |
@@ -439,6 +490,10 @@ aegis learn show L-xxxxxxxx --global --json
   "strictDependencyGate": false,
   "requireReviewStamp": false,
   "requireVerifiedTest": false,
+  "protectedDataPaths": ["config/", "data/", "settings.json", "config.json"],
+  "verification": { "minPassedTests": 1, "allowedCommands": [], "requireRegression": false },
+  "quality": { "errorHandling": "error", "maxComplexity": 15, "minDuplicateLines": 10, "severity": "warning" },
+  "contractChecks": [],
   "architecture": {
     "enabled": true,
     "ignoreTests": true,

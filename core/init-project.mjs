@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildPortableRepoBridgeSource } from './agent-adapters.mjs';
+import { canWriteRegularFile } from './managed-files.mjs';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TPL_DIR = path.join(ROOT_DIR, 'templates');
@@ -369,15 +370,14 @@ function buildScopedLefthookYml(stack) {
   );
 }
 
-function writeIfAllowed(targetPath, content, { force, dryRun, mode }, actions) {
-  const exists = fs.existsSync(targetPath);
-  if (exists && !force) {
+function writeProjectFile(cwd, targetPath, content, { force, dryRun, mode }, actions) {
+  if (!canWriteRegularFile(cwd, targetPath) || (!force && fs.existsSync(targetPath))) {
     actions.skipped.push(targetPath);
     return;
   }
   if (!dryRun) {
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    fs.writeFileSync(targetPath, content, 'utf8');
+    fs.writeFileSync(targetPath, content, { flag: force ? 'w' : 'wx' });
     if (mode && process.platform !== 'win32') fs.chmodSync(targetPath, mode);
   }
   actions.written.push(targetPath);
@@ -405,8 +405,41 @@ fi
 `;
 }
 
+function bindGitHooks(cwd, scripts, { force, dryRun }) {
+  if (!fs.existsSync(path.join(cwd, '.git'))) {
+    return '当前目录尚未 git init，已跳过 core.hooksPath 绑定';
+  }
+  const hooks = path.join(cwd, '.githooks');
+  if (Object.keys(scripts).some((name) => !canWriteRegularFile(cwd, path.join(hooks, name)))) {
+    return '钩子路径存在链接或非普通文件，保留原有 core.hooksPath';
+  }
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+  if (!force) {
+    try {
+      git('config', '--get', 'core.hooksPath');
+      return '保留已有 Git core.hooksPath 配置';
+    } catch (err) {
+      if (err.status !== 1) throw err;
+    }
+    // Rebinding would disable existing Git hooks, or activate unrelated scripts.
+    const current = path.resolve(cwd, git('rev-parse', '--git-path', 'hooks'));
+    if (fs.existsSync(current) && fs.readdirSync(current).some((name) => !name.endsWith('.sample'))) {
+      return '保留现有 Git 钩子，未设置 core.hooksPath';
+    }
+    if (fs.existsSync(hooks) && fs.readdirSync(hooks).some((name) =>
+      !Object.hasOwn(scripts, name) ||
+      fs.readFileSync(path.join(hooks, name), 'utf8').replace(/\r\n/g, '\n') !== scripts[name]
+    )) {
+      return '保留 .githooks 中的自定义脚本，未自动设置 core.hooksPath';
+    }
+  }
+  if (!dryRun) git('config', 'core.hooksPath', '.githooks');
+  return `${dryRun ? '将' : '已'}设置 Git core.hooksPath = .githooks (pre-commit + commit-msg)`;
+}
+
 export function initProject(cwd, options = {}) {
   const { force = false, dryRun = false, scope = 'auto', adapters = 'auto' } = options;
+  const writeIfAllowed = writeProjectFile.bind(null, cwd);
   const enabledAdapters = resolveRepoAdapters(cwd, adapters);
   const actions = { written: [], skipped: [], notes: [], scope: 'fullstack', adapters: enabledAdapters };
   const projectName = path.basename(cwd);
@@ -509,28 +542,22 @@ export function initProject(cwd, options = {}) {
   writeIfAllowed(path.join(cwd, 'lefthook.yml'), buildScopedLefthookYml(stack), { force, dryRun }, actions);
 
   // 可移植团队级 pre-commit 与 commit-msg 脚本（绝不写入任何本机个人绝对路径）
-  writeIfAllowed(
-    path.join(cwd, '.githooks', 'pre-commit'),
-    buildPortableHookScript('check --staged'),
-    { force, dryRun, mode: 0o755 },
-    actions
-  );
-  writeIfAllowed(
-    path.join(cwd, '.githooks', 'commit-msg'),
-    buildPortableHookScript('check-commit --file "$1"'),
-    { force, dryRun, mode: 0o755 },
-    actions
-  );
-
-  if (fs.existsSync(path.join(cwd, '.git'))) {
-    if (!dryRun) {
-      execFileSync('git', ['config', 'core.hooksPath', '.githooks'], { cwd, stdio: 'pipe' });
-    }
-    actions.notes.push('已设置 Git core.hooksPath = .githooks (pre-commit + commit-msg)');
-  } else {
-    actions.notes.push('当前目录尚未 git init，已跳过 core.hooksPath 绑定');
+  const scripts = {
+    'pre-commit': buildPortableHookScript('check --staged'),
+    'commit-msg': buildPortableHookScript('check-commit --file "$1"'),
+  };
+  for (const [name, content] of Object.entries(scripts)) {
+    writeIfAllowed(path.join(cwd, '.githooks', name), content, { force, dryRun, mode: 0o755 }, actions);
   }
+  actions.notes.push(bindGitHooks(cwd, scripts, { force, dryRun }));
 
+  writeRepoAdapters(cwd, { projectName, force, dryRun }, actions);
+  return actions;
+}
+
+function writeRepoAdapters(cwd, { projectName, force, dryRun }, actions) {
+  const { stack, adapters: enabledAdapters } = actions;
+  const writeIfAllowed = writeProjectFile.bind(null, cwd);
   for (const adapter of enabledAdapters) {
     const pointer = THIN_RULE_POINTERS[adapter];
     if (pointer) {
@@ -584,6 +611,4 @@ export function initProject(cwd, options = {}) {
   if (enabledAdapters.length > 0) {
     actions.notes.push(`已生成仓库按需适配器薄指针: ${enabledAdapters.join(', ')}`);
   }
-
-  return actions;
 }

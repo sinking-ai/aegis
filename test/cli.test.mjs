@@ -59,7 +59,7 @@ test('check: 首次提交前 --all 同时覆盖未跟踪和已暂存后继续编
 test('task verify: 工作区测试通过不能证明部分暂存的另一版代码通过', (t) => {
   const { cwd, git, run, check } = fixture(t);
   const source = path.join(cwd, 'sum.cjs');
-  fs.writeFileSync(path.join(cwd, 'test.cjs'), "require('node:assert/strict').equal(require('./sum.cjs')(2, 3), 5);\n");
+  fs.writeFileSync(path.join(cwd, 'test.cjs'), "require('node:test')('sum', () => require('node:assert/strict').equal(require('./sum.cjs')(2, 3), 5));\n");
   fs.writeFileSync(source, 'module.exports = (a, b) => 0;\n');
   git('add', '.');
   git('commit', '-m', 'initial sum');
@@ -67,10 +67,10 @@ test('task verify: 工作区测试通过不能证明部分暂存的另一版代�
   git('add', 'sum.cjs');
   fs.writeFileSync(source, 'module.exports = (a, b) => a + b;\n');
 
-  const strict = run('task', 'verify', '--staged', '--cmd', 'node test.cjs');
+  const strict = run('task', 'verify', '--staged', '--cmd', 'node --test test.cjs');
   assert.equal(strict.status, 1);
   assert.match(strict.stderr, /暂存区与工作区/);
-  const result = run('task', 'verify', '--cmd', 'node test.cjs');
+  const result = run('task', 'verify', '--cmd', 'node --test test.cjs');
   assert.equal(result.status, 0, result.stderr);
   assert.match(git('show', ':sum.cjs'), /a - b/);
   assert.equal(check('--all', '--require-test').status, 0);
@@ -82,15 +82,15 @@ test('task verify: 工作区测试通过不能证明部分暂存的另一版代�
   git('add', 'sum.cjs');
   assert.equal(check('--staged', '--require-test').status, 0);
   assert.equal(run('review', '--stamp', '--staged', '--require-test').status, 0);
-  assert.equal(run('task', 'verify', '--staged', '--cmd', 'node test.cjs').status, 0);
+  assert.equal(run('task', 'verify', '--staged', '--cmd', 'node --test test.cjs').status, 0);
 });
 
 test('task verify: 首次提交前先测后暂存，新文件内容及未跟踪依赖都计入验证', (t) => {
   const { cwd, git, run, check } = fixture(t, { initialCommit: false });
   git('config', 'diff.mnemonicPrefix', 'true');
-  fs.writeFileSync(path.join(cwd, '测试.cjs'), "require('node:assert/strict').equal(require('./value.cjs'), 1);\n");
+  fs.writeFileSync(path.join(cwd, '测试.cjs'), "require('node:test')('value', () => require('node:assert/strict').equal(require('./value.cjs'), 1));\n");
   fs.writeFileSync(path.join(cwd, 'value.cjs'), 'module.exports = 1;\n');
-  const result = run('task', 'verify', '--cmd', 'node 测试.cjs');
+  const result = run('task', 'verify', '--cmd', 'node --test 测试.cjs');
   assert.equal(result.status, 0, result.stderr);
   assert.equal(git('ls-files'), '');
   git('add', '测试.cjs');
@@ -103,15 +103,21 @@ test('task verify: 首次提交前先测后暂存，新文件内容及未跟踪�
   assert.equal(check('--staged', '--require-test').status, 1);
 });
 
+function writeFileTest(cwd) {
+  fs.writeFileSync(path.join(cwd, 'file.test.cjs'),
+    "require('node:test')('nonempty', () => require('node:assert').ok(require('node:fs').statSync('file.txt').size));");
+}
+
 test('task verify: 测试期间改写代码时不签发凭据，也不沿用旧凭据', (t) => {
   const { cwd, git, run } = fixture(t);
   fs.writeFileSync(path.join(cwd, 'change.cjs'), "require('node:fs').appendFileSync('file.txt', 'changed');\n");
   fs.writeFileSync(path.join(cwd, 'file.txt'), 'original');
+  writeFileTest(cwd);
   git('add', '.');
-  assert.equal(run('task', 'verify', '--cmd', 'node --version').status, 0);
+  assert.equal(run('task', 'verify', '--cmd', 'node --test file.test.cjs').status, 0);
   const proof = path.join(cwd, '.git', '.aegis-verify.json');
   assert.equal(fs.existsSync(proof), true);
-  const changed = run('task', 'verify', '--cmd', 'node change.cjs');
+  const changed = run('task', 'verify', '--cmd', 'node --test change.cjs');
   assert.equal(changed.status, 1);
   assert.match(changed.stderr, /变动|变化|修改/);
   assert.equal(fs.existsSync(proof), false);
@@ -120,12 +126,13 @@ test('task verify: 测试期间改写代码时不签发凭据，也不沿用旧�
 test('task verify: 旧版凭据无法证明暂存内容经过测试，须重新验证', (t) => {
   const { cwd, git, run, check } = fixture(t);
   fs.writeFileSync(path.join(cwd, 'file.txt'), 'staged');
-  git('add', 'file.txt');
+  writeFileTest(cwd);
+  git('add', '.');
   const stagedHash = computeDiffHash(cwd, { staged: true });
   const proof = { version: 1, command: 'node --version', exitCode: 0, stagedHash };
   fs.writeFileSync(path.join(cwd, '.git', '.aegis-verify.json'), JSON.stringify(proof));
   assert.equal(check('--staged', '--require-test').status, 1);
-  assert.equal(run('task', 'verify', '--cmd', 'node --version').status, 0);
+  assert.equal(run('task', 'verify', '--cmd', 'node --test file.test.cjs').status, 0);
   assert.equal(check('--staged', '--require-test').status, 0);
 });
 

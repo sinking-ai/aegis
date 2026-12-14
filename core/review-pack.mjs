@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { computeDiffHash, gitExec, hasHeadCommit, localDiffArgs, resolveGitDir } from './git-utils.mjs';
+import { loadGuardrailsConfig } from './config.mjs';
 import { redactSecrets } from './secret-guard.mjs';
 import { checkTaskVerification, getTaskScope } from './task-scope.mjs';
 
@@ -23,8 +24,10 @@ export function writeReviewStamp(cwd, options = {}) {
   if (!stampPath) {
     throw new Error('当前目录不是有效的 Git 仓库，无法写入审查印章。');
   }
-  const verifyRes = checkTaskVerification(cwd, { staged });
-  if (requireTest && !verifyRes.valid) {
+  const config = loadGuardrailsConfig(cwd, { homeDir: options.homeDir, useIndex: staged });
+  const requireRegression = options.requireRegression || config.verification.requireRegression;
+  const verifyRes = checkTaskVerification(cwd, { staged, requireRegression, policy: config.verification });
+  if ((requireTest || requireRegression || config.requireVerifiedTest) && !verifyRes.valid) {
     throw new Error(verifyRes.reason);
   }
   const diffHash = computeDiffHash(cwd, { staged });

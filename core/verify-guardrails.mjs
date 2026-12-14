@@ -7,6 +7,10 @@ import {
 } from './arch-guard.mjs';
 import { computeViolationFingerprint, loadBaselineSet } from './baseline.mjs';
 import { DEFAULT_CONFIG, loadGuardrailsConfig } from './config.mjs';
+import { checkDataUpdate, isProtectedDataPath } from './data-protection.mjs';
+import { addComparisonFiles, projectReader } from './project-files.mjs';
+import { isQualitySource, isTestSource, scanCodeQuality, scanTestQuality } from './code-quality.mjs';
+import { scanContracts } from './contract-check.mjs';
 import { gitExec, listUntrackedFiles, localDiffArgs, resolveRepoRoot } from './git-utils.mjs';
 import { runOfflineSync, whichSync } from './offline-runner.mjs';
 import { verifyReviewStamp } from './review-pack.mjs';
@@ -162,9 +166,10 @@ function parseUnifiedDiff(diffText) {
       continue;
     }
     if (!currentFile) continue;
-    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
     if (hunk) {
       newLine = Number(hunk[1]);
+      if (hunk[2] === '0') (currentFile.deletedAfter ??= new Set()).add(newLine);
     } else if (newLine === null) {
       continue;
     } else if (line.startsWith('+')) {
@@ -193,8 +198,8 @@ function getFileStatusList(cwd, diffArgs) {
   const entries = [];
   for (let i = 0; i < parts.length - 1;) {
     const status = parts[i++];
-    if (/^[RC]/.test(status)) i++; // Renames and copies include the old path first.
-    entries.push({ status, file: parts[i++] });
+    const oldFile = /^[RC]/.test(status) ? parts[i++] : null;
+    entries.push({ status, file: parts[i++], oldFile });
   }
   return entries;
 }
@@ -252,7 +257,7 @@ function createCheckReport(strictWarnings) {
   // Keep code excerpts and scanner logs in the original text only. Use that
   // same text for baseline fingerprints before producing either output.
   function report(ruleId, message, detail = message, file = null, line = null, severity = 'error') {
-    const diagnostic = { ruleId, severity, file: file && redactSecrets(file), line, message };
+    const diagnostic = { ruleId, severity, file: file && redactSecrets(file), line, message: redactSecrets(message) };
     findings.push({ diagnostic, detail });
   }
 
@@ -267,7 +272,7 @@ function createCheckReport(strictWarnings) {
       } else {
         if (
           baseline?.size &&
-          diagnostic.ruleId !== 'file.growth' &&
+          !/^(?:file\.growth|data\.|contract\.|task\.verification)/.test(diagnostic.ruleId) &&
           baseline.has(computeViolationFingerprint(detail).id)
         ) {
           suppressed++;
@@ -283,6 +288,61 @@ function createCheckReport(strictWarnings) {
   }
 
   return { report, finish, infos };
+}
+
+function scanProjectChanges({ repoRoot, useStaged, commitRange, statusList, parsedDiff, changedFiles, config, report, infos }) {
+  const readFile = projectReader(repoRoot, commitRange?.to ?? (useStaged ? '' : null));
+  const readOriginal = projectReader(repoRoot, commitRange?.from ?? 'HEAD');
+  for (const { file, oldFile, status } of statusList) {
+    if (!/^[DMRT]/.test(status)) continue;
+    const original = status.startsWith('R') ? oldFile : file;
+    if (!isProtectedDataPath(original, config.protectedDataPaths)) continue;
+    const issue = status.startsWith('M')
+      ? checkDataUpdate(original, readOriginal(original), readFile(file))
+      : checkDataUpdate(original, '', null);
+    if (issue) report(issue[0], issue[1], issue[1], original);
+  }
+
+  scanChangedSources({ repoRoot, useStaged, parsedDiff, config, readFile, report, infos });
+  scanContracts({
+    contractChecks: config.contractChecks,
+    changedFiles: changedFiles.concat(statusList.filter(s => s.status.startsWith('R')).map(s => s.oldFile)),
+    readFile, report,
+  });
+}
+
+function scanChangedSources({ repoRoot, useStaged, parsedDiff, config, readFile, report, infos }) {
+  const sources = new Map();
+  for (const [file, info] of parsedDiff) {
+    if (!isQualitySource(file) && !isTestSource(file)) continue;
+    const content = readFile(file);
+    if (content === null || content.includes('\0')) continue;
+    const input = {
+      content,
+      addedLines: new Set(info.addedLines.map(row => row.number)),
+      deletedAfter: info.deletedAfter,
+    };
+    if (isTestSource(file)) scanTestQuality({ file, ...input, report });
+    else sources.set(file, input);
+  }
+  if (sources.size && config.quality.minDuplicateLines > 0 && config.quality.severity !== 'off') {
+    addComparisonFiles(repoRoot, useStaged, sources, isQualitySource, readFile, infos);
+  }
+  scanCodeQuality({ files: sources, config: config.quality, report });
+}
+
+function verifyEvidence(repoRoot, config, options, useStaged, commitRange, report, infos) {
+  const requireRegression = options.requireRegression || config.verification.requireRegression;
+  if (!requireRegression && !options.requireTest && !config.requireVerifiedTest) return;
+  const testCheck = checkTaskVerification(repoRoot, {
+    staged: useStaged || Boolean(commitRange), requireRegression, regressionBase: commitRange?.from,
+    policy: config.verification,
+  });
+  if (!testCheck.valid) {
+    report('task.verification', '请重新运行测试并记录当前变更的验证结果。', `[未通过真实验收凭据校验] ${testCheck.reason}`);
+  } else {
+    infos.push(`实测凭据有效 (cmd="${testCheck.proof.command}")`);
+  }
 }
 
 export function runGuardrailsCheck(cwd, options = {}) {
@@ -304,7 +364,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
     return finish();
   }
 
-  const config = loadGuardrailsConfig(repoRoot, { homeDir: options.homeDir });
+  const config = loadGuardrailsConfig(repoRoot, { homeDir: options.homeDir, useIndex: staged });
   const compareCommits = base !== undefined;
   const useStaged = !compareCommits && staged;
   const includeUntracked = !compareCommits && (options.includeUntracked ?? !useStaged);
@@ -357,6 +417,7 @@ export function runGuardrailsCheck(cwd, options = {}) {
 
   const changedFiles = Array.from(seenFiles);
 
+  verifyEvidence(repoRoot, config, options, useStaged, commitRange, report, infos);
   if (changedFiles.length === 0) {
     infos.push(compareCommits ? '指定范围内无已提交变更。' : '工作区/暂存区无代码变更，跳过增量门禁。');
     return finish(changedFiles, commitRange);
@@ -365,7 +426,6 @@ export function runGuardrailsCheck(cwd, options = {}) {
   const compiledPatterns = (config.forbidCodePatterns || []).map((pat) => new RegExp(pat));
   const enableBackend = config.projectScope !== 'frontend' && config.backend?.enabled !== false;
   const enableFrontend = config.projectScope !== 'backend' && config.frontend?.enabled !== false;
-
   // 1. 路径冻结与反拷贝检查
   for (const item of statusList) {
     for (const frozen of config.frozenPaths || []) {
@@ -678,6 +738,8 @@ export function runGuardrailsCheck(cwd, options = {}) {
     }
   }
 
+  scanProjectChanges({ repoRoot, useStaged, commitRange, statusList, parsedDiff, changedFiles, config, report, infos });
+
   // 4. 配对同步文件检查
   for (const pair of config.pairedSync || []) {
     if (changedFiles.includes(pair.whenModified) && !changedFiles.includes(pair.requireNoticeOrUpdated)) {
@@ -694,16 +756,6 @@ export function runGuardrailsCheck(cwd, options = {}) {
       report('review.stamp', '请对当前变更重新审查并签发印章。', `[未通过独立审查印章校验] ${stampCheck.reason}`);
     } else {
       infos.push(`审查印章有效 (reviewer=${stampCheck.stamp.reviewer}, hash=${stampCheck.stamp.diffHash.slice(0, 12)})`);
-    }
-  }
-
-  // 5b. 实测通过凭据检查 (.git/.aegis-verify.json)
-  if (requireTest || config.requireVerifiedTest) {
-    const testCheck = checkTaskVerification(repoRoot, { staged: useStaged });
-    if (!testCheck.valid) {
-      report('task.verification', '请重新运行测试并记录当前变更的验证结果。', `[未通过真实验收凭据校验] ${testCheck.reason}`);
-    } else {
-      infos.push(`实测凭据有效 (cmd="${testCheck.proof.command}")`);
     }
   }
 

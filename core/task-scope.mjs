@@ -2,6 +2,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { computeVerificationHash, resolveGitDir } from './git-utils.mjs';
+import { loadGuardrailsConfig } from './config.mjs';
+import { isTestCommand, parseTestResults, validEvidence } from './verification-results.mjs';
+import { checkTestSources, matchRegression, runRegressionBase } from './regression.mjs';
 
 function normalizeRulePath(rule) {
   const cleaned = String(rule || '')
@@ -205,6 +208,28 @@ export function isPathAllowedByTaskScope(relPath, scope) {
   };
 }
 
+function testRunner(command) {
+  const env = { ...process.env };
+  for (const key of ['NODE_TEST_CONTEXT', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE']) delete env[key];
+  return (cwd) => spawnSync(command, {
+    cwd, env, shell: true, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024,
+  });
+}
+
+function verificationFailure(res, results, policy, changed, proofPath) {
+  const insufficient = res.status === 0 && !validEvidence(results?.evidence, policy);
+  if (!changed && !insufficient && res.status === 0) return null;
+  return {
+    ok: false,
+    exitCode: res.status || 1,
+    proofPath,
+    proof: null,
+    stdout: res.stdout || '',
+    stderr: (res.stderr || '') + (changed ? '验证期间工作区内容发生变化，请重新运行测试。\n' : '') +
+      (insufficient ? `无法确认至少 ${policy.minPassedTests} 项测试通过，请检查测试报告、失败或跳过的用例。\n` : ''),
+  };
+}
+
 export function recordTaskVerification(cwd, options = {}) {
   const command = String(options.command || '').trim();
   if (!command) {
@@ -213,32 +238,31 @@ export function recordTaskVerification(cwd, options = {}) {
 
   const proofPath = getTaskVerifyPath(cwd);
   fs.rmSync(proofPath, { force: true });
+  const policy = loadGuardrailsConfig(cwd, options).verification;
+  if (!isTestCommand(command, policy)) {
+    throw new Error('请使用单条测试命令，例如 node --test、npm test、go test -v 或 pytest。自定义命令需要配置 verification.allowedCommands。');
+  }
   const snapshotHash = computeVerificationHash(cwd);
   if (options.staged && computeVerificationHash(cwd, { staged: true }) !== snapshotHash) {
     throw new Error('暂存区与工作区内容不同，无法对暂存版本执行测试。请先核对未暂存和未跟踪的文件。');
   }
 
-  const res = spawnSync(command, {
-    cwd,
-    shell: true,
-    encoding: 'utf8',
-    maxBuffer: 10 * 1024 * 1024,
-  });
-
-  const changed = res.status === 0 && computeVerificationHash(cwd) !== snapshotHash;
-  if (res.status !== 0 || changed) {
-    return {
-      ok: false,
-      exitCode: res.status || 1,
-      proofPath,
-      proof: null,
-      stdout: res.stdout || '',
-      stderr: (res.stderr || '') + (changed ? '验证期间工作区内容发生变化，请重新运行测试。\n' : ''),
-    };
+  const run = testRunner(command);
+  if (!options.regression && (policy.requireRegression || options.testFiles)) {
+    throw new Error('请使用 --regression <ref> --test-files <测试文件> 验证修复前后的行为。');
   }
+  checkTestSources(cwd, command);
+  const previous = options.regression && runRegressionBase(cwd, options.regression, options.testFiles, run, command);
+  const res = run(cwd);
+  const changed = res.status === 0 && computeVerificationHash(cwd) !== snapshotHash;
+  const results = parseTestResults(res, cwd);
+  const failure = verificationFailure(res, results, policy, changed, proofPath);
+  if (failure) return failure;
 
   const proof = {
-    version: 2,
+    version: 3,
+    evidence: results.evidence,
+    ...(previous ? { regression: matchRegression(previous, results) } : {}),
     command,
     exitCode: 0,
     snapshotHash,
@@ -256,6 +280,12 @@ export function recordTaskVerification(cwd, options = {}) {
     stdout: res.stdout || '',
     stderr: res.stderr || '',
   };
+}
+
+function validRegression(regression, base) {
+  return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(regression?.base) &&
+    Number.isSafeInteger(regression.matched) && regression.matched > 0 &&
+    (!base || base === regression.base);
 }
 
 export function checkTaskVerification(cwd, options = {}) {
@@ -280,9 +310,14 @@ export function checkTaskVerification(cwd, options = {}) {
     };
   }
 
-  // Older proofs also certified the index even when the command only tested the worktree.
-  if (proof?.version !== 2 || proof.exitCode !== 0 || !proof.snapshotHash) {
+  const policy = options.policy ?? loadGuardrailsConfig(cwd, { ...options, useIndex: staged }).verification;
+  if (proof?.version !== 3 || proof.exitCode !== 0 || !proof.snapshotHash ||
+      !isTestCommand(proof.command, policy) || !validEvidence(proof.evidence, policy)) {
     return { valid: false, reason: '实测凭据已过期或损坏，请重新运行 aegis task verify。', proof: null };
+  }
+  if ((options.requireRegression || policy.requireRegression) &&
+      (!validRegression(proof.regression, options.regressionBase) || proof.regression.matched > proof.evidence.passed)) {
+    return { valid: false, reason: '缺少与基准匹配的回归实测凭据，请运行 aegis task verify --regression。', proof };
   }
   if (computeVerificationHash(cwd, { staged }) !== proof.snapshotHash) {
     return {

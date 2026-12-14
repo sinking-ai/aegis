@@ -489,7 +489,9 @@ test('session-memory C (Stop 完工防漏检门禁): 拦截未跟踪脏代码、
     assert.equal(missingVerifyStop.shouldBlock, true);
     assert.match(missingVerifyStop.response.reason, /真实验收凭据/);
 
-    recordTaskVerification(repo, { command: 'node -e "process.exit(0)"' });
+    fs.writeFileSync(path.join(repo, 'order.test.cjs'),
+      "require('node:test')('uses service', () => require('node:assert/strict').match(require('node:fs').readFileSync('web/src/pages/Order.tsx', 'utf8'), /services/));");
+    assert.equal(recordTaskVerification(repo, { command: 'node --test order.test.cjs' }).ok, true);
     const passStop = evaluateStopHook(
       { conversationId: 'edit-conv-verify', workspacePaths: [repo], terminationReason: 'NO_TOOL_CALL' },
       { homeDir: fakeHome }

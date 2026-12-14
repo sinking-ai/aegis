@@ -1,5 +1,6 @@
 {
   "projectScope": "auto",
+  "protectedDataPaths": ["config/", "data/", "settings.json", "config.json"],
   "frozenPaths": [
     "legacy/",
     "third_party/",
@@ -20,6 +21,9 @@
   "strictDependencyGate": false,
   "requireReviewStamp": false,
   "requireVerifiedTest": false,
+  "verification": { "minPassedTests": 1, "allowedCommands": [], "requireRegression": false },
+  "quality": { "errorHandling": "error", "maxComplexity": 15, "minDuplicateLines": 10, "severity": "warning" },
+  "contractChecks": [],
   "architecture": {
     "enabled": true,
     "ignoreTests": true,

@@ -6,19 +6,43 @@ function digest(content, symlink) {
   return createHash('sha256').update(symlink ? 'link\0' : 'file\0').update(content).digest('hex');
 }
 
-// Keep receipts outside host directories. Only caller-supplied destinations can be
-// updated or removed, never paths loaded from a receipt. null requests removal.
-export function syncManagedFile(homeDir, file, content, options = {}) {
-  const { dryRun = false, logs = [], symlink = false } = options;
+// The selected root may itself be an alias (e.g. /tmp on macOS). Never follow
+// links below it when creating or removing managed files.
+export function hasPlainParents(root, file) {
+  const relative = path.relative(root, file);
+  const parts = relative.split(path.sep);
+  if (!relative || path.isAbsolute(relative) || parts[0] === '..') return false;
+  let dir = root;
+  for (const part of parts.slice(0, -1)) {
+    dir = path.join(dir, part);
+    const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (!stat) break;
+    if (!stat.isDirectory()) return false;
+  }
+  return true;
+}
+
+export function canWriteRegularFile(root, file) {
+  if (!hasPlainParents(root, file)) return false;
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  return !stat || (stat.isFile() && stat.nlink === 1);
+}
+
+// Verify the caller-supplied destination and retire stale receipts for modified files.
+function checkManagedOwnership(homeDir, file, { dryRun, logs, symlink }) {
   const key = encodeURIComponent(path.relative(homeDir, file).split(path.sep).join('/'));
   const record = path.join(homeDir, '.aegis', 'managed', key + '.sha256');
+  if (!hasPlainParents(homeDir, file) || !canWriteRegularFile(homeDir, record)) {
+    logs.push(`preserved (unsafe path or ownership record): ${file}`);
+    return null;
+  }
   const receipt = fs.lstatSync(record, { throwIfNoEntry: false });
   const existing = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (receipt && (!receipt.isFile() || receipt.nlink !== 1)) {
-    logs.push(`preserved (invalid ownership record): ${file}`);
-    return false;
-  }
   const installed = receipt && fs.readFileSync(record, 'utf8').trim();
+  if (receipt && !/^[0-9a-f]{64}$/.test(installed)) {
+    logs.push(`preserved (invalid ownership record): ${file}`);
+    return null;
+  }
   if (existing) {
     const matchesType = symlink ? existing.isSymbolicLink() : existing.isFile() && existing.nlink === 1;
     const managed = installed && matchesType &&
@@ -26,10 +50,19 @@ export function syncManagedFile(homeDir, file, content, options = {}) {
     if (!managed) {
       logs.push(`preserved (unmanaged or modified): ${file}`);
       if (receipt && !dryRun) fs.unlinkSync(record);
-      return false;
+      return null;
     }
   }
+  return { record, receipt, existing, installed };
+}
 
+// Keep receipts outside host directories. Only caller-supplied destinations can be
+// updated or removed, never paths loaded from a receipt. null requests removal.
+export function syncManagedFile(homeDir, file, content, options = {}) {
+  const { dryRun = false, logs = [], symlink = false } = options;
+  const state = checkManagedOwnership(homeDir, file, { dryRun, logs, symlink });
+  if (!state) return false;
+  const { record, receipt, existing, installed } = state;
   if (content === null) {
     if (existing) {
       if (!dryRun) fs.unlinkSync(file);

@@ -884,7 +884,8 @@ export function evaluateStopHook(rawOrObj, options = {}) {
 
   let porcelain = '';
   try {
-    porcelain = gitExec(repoRoot, ['status', '--porcelain']).trim();
+    // The leading space is the index column for unstaged changes.
+    porcelain = gitExec(repoRoot, ['status', '--porcelain']).trimEnd();
   } catch {
     return allowStop('git-status-failed');
   }

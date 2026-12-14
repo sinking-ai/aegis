@@ -2,13 +2,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveRepoRoot } from './git-utils.mjs';
 import { THIN_RULE_POINTERS } from './init-project.mjs';
+import { scanContracts } from './contract-check.mjs';
+import { projectReader } from './project-files.mjs';
+import { policyError } from './config.mjs';
 
 const AGENTS = 'AGENTS.md';
 const CONFIG = '.guardrails.json';
 const LESSONS = '.aegis/LESSONS.md';
 
 // 直接检查仓库原始配置，避免默认值掩盖错误，也不将正则原文带入诊断。
-function checkConfig(text, report) {
+function checkConfig(text, report, root) {
   let config;
   try {
     config = JSON.parse(text);
@@ -20,6 +23,12 @@ function checkConfig(text, report) {
     report('repo.invalid-config', CONFIG, null, '配置文件的顶层必须是 JSON 对象。');
     return;
   }
+  const invalid = policyError(config);
+  if (invalid) report('repo.invalid-config', CONFIG, null, invalid);
+  scanContracts({
+    contractChecks: config.contractChecks, changedFiles: [CONFIG], readFile: projectReader(root, null),
+    report: (id, message, _detail, file, line) => report(id, file, line, message),
+  });
   for (const key of ['forbidCodePatterns', 'learnedForbidPatterns']) {
     if (!Object.hasOwn(config, key)) continue;
     if (!Array.isArray(config[key])) {
@@ -109,7 +118,7 @@ export function runRepoDoctor(cwd = process.cwd()) {
     }
   }
   const config = read(CONFIG);
-  if (config !== null) checkConfig(config, report);
+  if (config !== null) checkConfig(config, report, root);
   for (const { file } of Object.values(THIN_RULE_POINTERS)) {
     const card = read(file, true);
     if (card !== null) checkPointer(file, card, report);

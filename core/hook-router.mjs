@@ -8,14 +8,15 @@ import {
 } from './commit-check.mjs';
 import { DEFAULT_ARCH_CONFIG, scanArchitectureContent } from './arch-guard.mjs';
 import { computeViolationFingerprint, loadBaselineSet } from './baseline.mjs';
-import { DEFAULT_CONFIG, LEGACY_RAW_SECRET_PATTERNS } from './config.mjs';
+import { DEFAULT_CONFIG, LEGACY_RAW_SECRET_PATTERNS, validPaths } from './config.mjs';
+import { checkDataUpdate, isProtectedDataPath } from './data-protection.mjs';
 import { resolveRepoRoot } from './git-utils.mjs';
 import { loadGlobalCustomGuardrails } from './learn.mjs';
 import { redactSecrets, scanSecretsInText } from './secret-guard.mjs';
 import { getTaskScope, isPathAllowedByTaskScope } from './task-scope.mjs';
 
 export const DEFAULT_HOOK_CONFIG = Object.freeze({
-  frozenPaths: ['legacy/', 'third_party/', 'test-reports/'],
+  frozenPaths: DEFAULT_CONFIG.frozenPaths,
   globalShellPaths: ['web/src/App.tsx', 'web/src/index.css'],
   forbidCopyPatterns: ['_copy.', '_bak.', '_old.', '2.py'],
   sensitiveFilePatterns: [
@@ -147,12 +148,17 @@ const SHELL_TOOL_NAMES = new Set([
 
 const SUPPORTED_HOOK_DIALECTS = new Set(['antigravity', 'claude', 'gemini', 'cline', 'exit2']);
 
+function protectedPaths(raw) {
+  return validPaths(raw) ? raw : DEFAULT_CONFIG.protectedDataPaths;
+}
+
 export function loadRepoGuardrailsConfig(cwd, options = {}) {
   const homeDir = options.homeDir || process.env.AEGIS_HOME || os.homedir();
   const globalCustom = loadGlobalCustomGuardrails(homeDir);
   const repoRoot = cwd ? resolveRepoRoot(cwd) : cwd;
   const merged = {
     projectScope: 'auto',
+    protectedDataPaths: [...DEFAULT_CONFIG.protectedDataPaths],
     backendEnabled: true,
     architecture: {
       ...DEFAULT_ARCH_CONFIG,
@@ -173,6 +179,7 @@ export function loadRepoGuardrailsConfig(cwd, options = {}) {
   try {
     const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
     if (typeof raw.projectScope === 'string') merged.projectScope = raw.projectScope;
+    merged.protectedDataPaths = protectedPaths(raw.protectedDataPaths);
     if (raw.backend && raw.backend.enabled === false) merged.backendEnabled = false;
     if (raw.architecture && typeof raw.architecture === 'object') {
       merged.architecture = {
@@ -361,9 +368,17 @@ function normalizeRelative(targetPath, cwd) {
   return abs.split(path.sep).join('/');
 }
 
+function writeContent(args) {
+  const content = args.Content ?? args.content;
+  return typeof content === 'string' ? content : '';
+}
+
 function extractEditsAndCommands(toolName, args, defaultCwd) {
   const edits = [];
   const commands = [];
+  function addEdit(filePath, newContent, wholeFile = false) {
+    if (filePath) edits.push({ filePath, newContent, cwd: defaultCwd, wholeFile });
+  }
   const safeArgs = args && typeof args === 'object' ? args : {};
 
   if (toolName === 'edit_file') {
@@ -375,11 +390,10 @@ function extractEditsAndCommands(toolName, args, defaultCwd) {
         if (e && typeof e.Replacement === 'string') contents.push(e.Replacement);
       }
     }
-    if (filePath) edits.push({ filePath, newContent: contents.join('\n'), cwd: defaultCwd });
+    addEdit(filePath, contents.join('\n'));
   } else if (toolName === 'write_file') {
     const filePath = safeArgs.Path || safeArgs.path;
-    const newContent = typeof safeArgs.Content === 'string' ? safeArgs.Content : '';
-    if (filePath) edits.push({ filePath, newContent, cwd: defaultCwd });
+    addEdit(filePath, writeContent(safeArgs), true);
   } else if (
     toolName === 'mcp_agy-fast_fast_apply_edits' ||
     toolName === 'apply_edits' ||
@@ -405,7 +419,7 @@ function extractEditsAndCommands(toolName, args, defaultCwd) {
             if (h && typeof h.replacement === 'string') chunks.push(h.replacement);
           }
         }
-        edits.push({ filePath: item.path, newContent: chunks.join('\n'), cwd: batchCwd });
+        edits.push({ filePath: item.path, newContent: chunks.join('\n'), cwd: batchCwd, wholeFile: typeof item.create === 'string' });
       }
     }
   } else if (toolName === 'Edit' || toolName === 'Write' || toolName === 'MultiEdit') {
@@ -418,7 +432,7 @@ function extractEditsAndCommands(toolName, args, defaultCwd) {
         if (e && typeof e.new_string === 'string') chunks.push(e.new_string);
       }
     }
-    if (filePath) edits.push({ filePath, newContent: chunks.join('\n'), cwd: defaultCwd });
+    addEdit(filePath, chunks.join('\n'), toolName === 'Write');
   } else if (EDIT_TOOL_NAMES.has(toolName)) {
     const filePath =
       safeArgs.Path ||
@@ -447,7 +461,7 @@ function extractEditsAndCommands(toolName, args, defaultCwd) {
         else if (typeof e.newText === 'string') chunks.push(e.newText);
       }
     }
-    if (filePath) edits.push({ filePath, newContent: chunks.join('\n'), cwd: defaultCwd });
+    addEdit(filePath, chunks.join('\n'), ['write', 'write_to_file'].includes(toolName));
   }
 
   if (toolName === 'run_command') {
@@ -580,6 +594,12 @@ function resolveRealRelative(targetPath, cwd) {
   return { relPath, realRelPath, escapesRepo };
 }
 
+function fileCommandTargets([command, ...args]) {
+  const paths = args.filter(arg => !arg.startsWith('-'));
+  if (command === 'cp' && paths.length >= 2) return paths.slice(-1);
+  return ['rm', 'unlink', 'mv', 'rmdir', 'truncate'].includes(command) ? paths : [];
+}
+
 function extractShellWriteTargets(cmd) {
   const targets = [];
   const segments = String(cmd || '').split(/(?:&&|\|\||;|\n)/);
@@ -598,13 +618,7 @@ function extractShellWriteTargets(cmd) {
     while ((m = inplaceRe.exec(seg)) !== null) {
       if (m[2] && !m[2].startsWith('-')) targets.push(m[2]);
     }
-    const tokens = tokenizeShellSegment(seg);
-    if (tokens.length >= 3 && (tokens[0] === 'cp' || tokens[0] === 'mv')) {
-      const nonFlagArgs = tokens.slice(1).filter((t) => !t.startsWith('-'));
-      if (nonFlagArgs.length >= 2) {
-        targets.push(nonFlagArgs[nonFlagArgs.length - 1]);
-      }
-    }
+    targets.push(...fileCommandTargets(tokenizeShellSegment(seg)));
   }
   return Array.from(new Set(targets));
 }
@@ -664,6 +678,40 @@ function checkGitCommandBypass(cmd, activeTaskScope) {
     }
   }
   return null;
+}
+
+function shellDataWarning(absolute, rel, real, paths) {
+  if (fs.existsSync(absolute) && [rel, real].some(name => isProtectedDataPath(name, paths))) {
+    return `[aegis 高危操作确认] Shell 命令可能覆盖或移除已有数据，请确认目标: ${rel}`;
+  }
+  return null;
+}
+
+function readExistingData(absolute, escapesRepo) {
+  try {
+    const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
+    if (!stat) return undefined;
+    if (escapesRepo || !stat.isFile() || stat.nlink > 1 || stat.size > 20 * 1024 * 1024) return null;
+    return fs.readFileSync(absolute, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+function checkEditScope(edit, absolute, rel, real, escapesRepo, cfg, taskScope) {
+  const verdict = isPathAllowedByTaskScope(real, taskScope);
+  if (!verdict.allowed) {
+    return { allowed: false, reason: `[aegis 任务范围锁] ${verdict.reason}: ${rel}。若需扩围请停手触发止损重规划（Re-plan Stop-Loss）。` };
+  }
+  if (!edit.wholeFile || ![rel, real].some(name => isProtectedDataPath(name, cfg.protectedDataPaths))) return verdict;
+  const before = readExistingData(absolute, escapesRepo);
+  if (before === undefined) return verdict;
+  const issue = checkDataUpdate(real, before, edit.newContent);
+  if (issue) return { allowed: false, reason: `[aegis 存量数据保护] ${rel} ${issue[1]}` };
+  if (before.trim() && before !== edit.newContent && !/\.json$/i.test(real)) {
+    return { allowed: true, warning: `[aegis 存量数据保护] 请确认整文件覆盖不会丢失已有数据: ${rel}` };
+  }
+  return verdict;
 }
 
 export function evaluatePreToolHook(rawOrObj, options = {}) {
@@ -740,6 +788,7 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
       commands.length > 0 ? loadRepoGuardrailsConfig(repoRootForCommands, { homeDir: options.homeDir }) : null;
     const activeTaskScopeForCommands = commands.length > 0 ? getTaskScope(repoRootForCommands) : null;
 
+    const prompts = [];
     for (const cmd of commands) {
       if (isReadOnlyMode) {
         for (const pattern of READONLY_MUTATING_COMMANDS) {
@@ -825,6 +874,7 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
             reason: `[aegis 护栏自保护] 禁止通过 Shell 命令篡改工程门禁/钩子配置: ${sRel}`,
           };
         }
+        prompts.push(shellDataWarning(absTarget, sRel, sReal, repoCfgForCommands.protectedDataPaths));
         if (activeTaskScopeForCommands) {
           if (escapesRepo) {
             return {
@@ -865,8 +915,6 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
       }
     }
 
-    let askReason = null;
-
     for (const edit of edits) {
       const rawEditCwd = edit.cwd || cwd;
       const editCwd = resolveRepoRoot(rawEditCwd);
@@ -902,12 +950,13 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
           reason: `[aegis 软链逃逸拦截] 禁止在任务锁定期间通过软链或相对路径写入仓库外: ${relPath} -> ${realRelPath}`,
         };
       }
-      const scopeVerdict = isPathAllowedByTaskScope(realRelPath, taskScope);
+      const scopeVerdict = checkEditScope(edit, absEditPath, relPath, realRelPath, escapesRepo, cfg, taskScope);
+      prompts.push(scopeVerdict.warning);
       if (!scopeVerdict.allowed) {
         return {
           decision: 'deny',
           host,
-          reason: `[aegis 任务范围锁] ${scopeVerdict.reason}: ${relPath}。若需扩围请停手触发止损重规划（Re-plan Stop-Loss）。`,
+          reason: scopeVerdict.reason,
         };
       }
 
@@ -919,7 +968,7 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
             reason: `[aegis 护栏自保护] 受限子代理严禁修改工程门禁/钩子配置文件: ${relPath}`,
           };
         }
-        askReason = `[aegis 护栏自保护] 正在修改工程门禁/钩子/CI 配置文件 ${relPath}，严禁 AI 私自削弱护栏，请用户确认是否授权修改。`;
+        prompts.push(`[aegis 护栏自保护] 正在修改工程门禁/钩子/CI 配置文件 ${relPath}，严禁 AI 私自削弱护栏，请用户确认是否授权修改。`);
       }
 
       if (edit.newContent) {
@@ -1005,24 +1054,25 @@ export function evaluatePreToolHook(rawOrObj, options = {}) {
 
       for (const shellFile of cfg.globalShellPaths) {
         if (matchesPrefixOrSegment(relPath, shellFile)) {
-          askReason = `[aegis 全局壳文件保护] 修改全局共享文件 ${relPath} 易污染全站页面，请确认已在任务范围内。`;
+          prompts.push(`[aegis 全局壳文件保护] 修改全局共享文件 ${relPath} 易污染全站页面，请确认已在任务范围内。`);
         }
       }
 
       for (const envPat of DEFAULT_HOOK_CONFIG.sensitiveFilePatterns) {
         if (envPat.test(relPath)) {
-          askReason = `[aegis 凭据文件保护] 正在修改本地环境/配置敏感文件 ${relPath}，请确认不要提交至 Git。`;
+          prompts.push(`[aegis 凭据文件保护] 正在修改本地环境/配置敏感文件 ${relPath}，请确认不要提交至 Git。`);
         }
       }
     }
 
+    const askReason = prompts.find(Boolean);
     if (askReason) {
       return { decision: 'force_ask', host, reason: askReason };
     }
 
     return { decision: 'allow', host };
   } catch {
-    return { decision: 'allow', host: 'antigravity' };
+    return { decision: 'force_ask', host: defaultHost, reason: '[aegis] 无法完成写入前检查，请先核对操作。' };
   }
 }
 

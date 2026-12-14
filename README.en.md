@@ -78,6 +78,8 @@ aegis doctor --repo        # Validate project rules and links without changing f
 aegis baseline --save      # [Optional for brownfield repos] Lock existing debt; zero tolerance for new debt
 ```
 
+By default, `init` preserves existing files and Git hook settings. Preview with `aegis init --dry-run` and use `--force` only when replacement is intended. Before writing, `learn` checks the configuration and lesson store. It stops on malformed JSON or conflicting manual edits.
+
 <details>
 <summary>More deployment options: Antigravity-only plugin install, repo-only team hooks &amp; GitHub Actions CI</summary>
 
@@ -87,7 +89,7 @@ git clone https://github.com/sinking-ai/aegis.git ~/.gemini/config/plugins/aegis
 ```
 
 #### Option B: Repo-Only Team Sharing (No Global Install Required)
-Run `node /path/to/aegis/bin/aegis.mjs init` once and commit `AGENTS.md`, `server/AGENTS.md`, `web/AGENTS.md`, `.guardrails.json`, `.githooks/`, and `.ast-grep/`. Every teammate runs:
+Run `aegis init` once and commit `AGENTS.md`, subdirectory rules, `.guardrails.json`, `.githooks/` and `.ast-grep/`. Teammates can run the following command after reviewing the scripts and confirming they can switch hook directories.
 ```bash
 git config core.hooksPath .githooks
 ```
@@ -116,7 +118,7 @@ jobs:
       - run: node /tmp/aegis/bin/aegis.mjs baseline --check
 ```
 
-Use `--base` in a clean checkout. It ignores untracked files and fails on pending tracked changes, an invalid reference or missing shared history. Local review stamps and test proofs cover uncommitted changes. If flags or project settings require either proof, `--base` reports an error. Validate local proofs with `--staged` before committing.
+Use `--base` in a clean checkout. It ignores untracked files and fails on pending tracked changes, an invalid reference or missing shared history. Check ordinary test proofs and review stamps with `--staged` before committing. Requiring either conflicts with `--base`. For `check --base <ref> --require-regression`, first run `task verify --regression` in that checkout against the commit returned by `git merge-base <ref> HEAD`. The proof must match both the merge base and the current snapshot.
 
 </details>
 
@@ -155,7 +157,7 @@ Natural-language instructions inside `AGENTS.md` or `CLAUDE.md` decay reliably o
 | **3. Context Secret Pollution** | Scanners that print raw matching lines echo real credentials back into LLM chat history & logs | **`secret-guard.mjs` redacts every match (`****[REDACTED]`)** in hooks, CLI, and `doctor` |
 | **4. Same-Session Self-Approval** | Asking the coding agent to review its own diff causes confirmation bias and skipped checks | **Isolated `code-auditor`** (`inheritMcp: false`) + **Diff SHA-256 stamp** + **Test proof** |
 
-### Live Terminal Interception Transcript
+### Example terminal output
 
 ```text
 # 1) PreToolUse blocks Clean Architecture path-alias leak & task scope violation (< 5ms)
@@ -177,7 +179,7 @@ Natural-language instructions inside `AGENTS.md` or `CLAUDE.md` decay reliably o
 
 # 4) Compliant delivery: bind test verification proof, sign off & unlock
 $ aegis task verify -- npm test
-[VERIFIED] 已将实测通过凭据绑定到工作区快照: .git/.aegis-verify.json (snapshot=9a4e1c20b7f1)
+[VERIFIED] 通过 3 项测试，凭据已绑定到工作区快照: .git/.aegis-verify.json (snapshot=9a4e1c20b7f1)
 $ aegis check --staged --require-test
 [PASS] aegis 门禁检查通过 (检查文件数: 3)
 $ aegis review --stamp --reviewer code-auditor
@@ -226,14 +228,56 @@ Evaluates tool payloads from Antigravity (`edit_file`, `write_file`, `mcp_agy-fa
 - Stores `.aegis-task-scope.json` and `.aegis-verify.json` inside `.git/` (resolved via `git rev-parse --git-dir`), keeping `git status` clean and isolating parallel `git worktree` agents automatically.
 - Boundary-safe rule matching (`normRel === rule || normRel.startsWith(rule + '/')`) prevents prefix collisions (`internal/order/domain_extra/` cannot bypass `internal/order/domain`).
 - `AEGIS_SUBAGENT_LOCK=1` locks down restricted workers from running `aegis task unlock`.
-- `aegis task verify -- <cmd>` runs in the working tree. It records a proof only if the command succeeds and the snapshots before and after the run match. The snapshot includes all untracked files that Git does not ignore.
-- `aegis check --staged --require-test` requires the index to match the tested snapshot. You can stage the same content after testing. Partial changes or missing files will fail the check. Use `aegis task verify --staged -- <cmd>` to check for a mismatch before running tests. Rerun verification to replace proofs from older versions.
+- `aegis task verify -- <cmd>` runs one test command in the working tree. To issue a **v3 test proof**, Aegis requires a successful exit, at least one passing test by default, zero failures and an unchanged snapshot. It recognizes common Node TAP/spec, pytest, `go test -v`, Cargo, Jest and Vitest reports. Empty scripts, all-skipped runs and unrecognized summaries fail verification. Each attempt clears the previous proof. Rerun verification to replace older proof versions.
+- The snapshot includes all untracked files that Git does not ignore. You can stage the same content after testing. `aegis check --staged --require-test` rejects partial changes and missing files. Use `aegis task verify --staged -- <cmd>` to detect a mismatch before running tests.
+
+#### Verify that a test fails before the fix and passes afterward
+
+This example assumes `HEAD` is a trusted pre-fix commit and the fix and regression test are still uncommitted. Run from the repository root. In `--test-files`, list every test file named in the command or changed since the baseline, separated by commas.
+
+```bash
+aegis task verify --regression HEAD --test-files test/refund.test.mjs -- node --test test/refund.test.mjs
+git add src/refund.mjs test/refund.test.mjs
+aegis check --staged --require-regression
+aegis review --packet
+# Stamp only after independent approval
+aegis review --stamp --require-regression --reviewer code-auditor
+```
+
+Aegis exports the baseline using a temporary index, copies in the selected current tests and runs the same command in the temporary copy and then the working tree. It leaves your branch in place and installs no dependencies. Tests run with your local permissions and environment. Only use code and commands you trust.
+
+The baseline must produce identifiable failures. Every failed test must pass under the same name on the current version. Node and pytest require recognizable assertion failures. Use `node --test` or `pytest -v`. Go matches named PASS/FAIL results from `go test -v`. Missing dependencies, startup errors, renamed tests and totals alone cannot establish a regression. The proof records the baseline commit and match count. Review the assertions to confirm they exercise the bug.
 
 ### 3.4 Scoped Diff Gates, 12-Rule Redacted Secrets & Kernel Offline Cage ([verify-guardrails.mjs](./core/verify-guardrails.mjs) + [secret-guard.mjs](./core/secret-guard.mjs) + [offline-runner.mjs](./core/offline-runner.mjs))
 
 - **Lockfile & Binary Hygiene**: Automatically skips `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `go.sum`, `Cargo.lock`, images, and NUL-byte binaries from `>1,500`-line monolith bloat alerts.
 - **12-Rule Secret Scanner (`secret-guard.mjs`)**: Detects OpenAI, Anthropic, GitHub (`ghp_/gho_/github_pat_`), GitLab, Slack, Stripe, Google API, AWS, Aliyun, private keys, and DB credential URIs; skips mock placeholders (`EXAMPLE`/`DUMMY`/`localhost`) and audited suppressions (`aegis:allow-secret reason: ...`); **redacts every match to `****[REDACTED]`**.
 - **Prompt-Injection Diff Guard & Kernel Sandbox**: Blocks diff comments trying to instruct `code-auditor` to bypass rules, and wraps optional host CLIs inside `sandbox-exec` (macOS) / `unshare -rn` (Linux) with telemetry env vars disabled.
+
+#### What changed-file checks cover
+
+| Check | Default behavior and limits |
+| :--- | :--- |
+| Existing data | `check` flags deletion, moves, emptying and file-type changes on protected paths. For existing JSON it also checks for parse failures, lost object keys and shorter arrays. Review same-length array edits manually. The pre-write hook rejects destructive JSON overwrites and asks before replacing other nonempty files. Diff checks cover partial edits. |
+| Error handling | In changed JS/TS, Go and Python error handlers, Aegis flags common empty branches and explicit success returns as errors. Explain intentional exceptions in a `reason:` or `原因:` comment inside the handler. |
+| Test content | For common JS/TS and Python test forms, `check` flags changed tests that are empty or contain only obviously true assertions. `task verify` also checks explicit test files, or recognized repository tests when no files are specified. |
+| Duplication and complexity | JS/TS, Go and Python production code triggers warnings for repeated blocks of 10 consecutive effective lines containing new code, or added decisions in functions scoring above 15. Unchanged reference files have an 8 MiB budget. After that, comparison uses only loaded references. This token-based analysis skips tests and common generated files. |
+| API contracts | With `contractChecks` configured, a change to either side or `.guardrails.json` triggers comparison of both declarations. `aegis doctor --repo` checks all configured pairs. Missing files, missing declarations and unsupported syntax are errors. |
+
+Merge the following into `.guardrails.json`, then run `aegis doctor --repo`. Paths are relative to the repository root.
+
+```json
+{
+  "contractChecks": [{
+    "frontend": { "file": "web/order.ts", "type": "Order" },
+    "backend": { "file": "api/openapi.json", "pointer": "/components/schemas/Order" }
+  }]
+}
+```
+
+For example, TS `interface Order { /** @unit cent */ amount: number }` matches a JSON object with `"required": ["amount"]` and `"properties": {"amount": {"type": "integer", "x-unit": "cent"}}`. For a Go backend, use `{"file":"api/order.go","type":"Order"}` and declare the unit with field tags `json:"amount" unit:"cent"`.
+
+The check compares field names, requiredness, nullability, types, enums and explicit units. TS `number` accepts both JSON `integer` and `number`. Supported inputs include simple TS `interface` / `type` declarations, Go structs with JSON tags, and local JSON Schema or OpenAPI JSON. Omit `pointer` for the root object. `$ref` stays within the same document. Cross-file types, YAML and complex derived types are unsupported. Test unit conversions and business rules separately.
 
 ### 3.5 Physically Read-Only Auditor & SHA-256 Stamp ([code-auditor.md](./agents/code-auditor.md) + [review-pack.mjs](./core/review-pack.mjs))
 
@@ -274,7 +318,7 @@ Covers 15+ international and Chinese AI coding agents through four zero-bloat ch
 ### Playbook 1: Standard Feature / Bug Fix Loop
 ```bash
 aegis task lock --name "order-refund" --allow "internal/order/domain,internal/order/ports,internal/order/usecase"
-aegis task verify -- go test ./internal/order/...
+aegis task verify -- go test -v ./internal/order/...
 git add internal/order/
 aegis check --staged --require-test
 aegis review --packet
@@ -318,13 +362,13 @@ aegis learn promote L-xxxxxxxx             # Promote to ~/.aegis/custom/ across 
 | :--- | :--- | :--- |
 | `aegis install-global` | `--targets auto\|all\|<list>`, `--dry-run`, `--home <dir>` | Auto mode sets up Antigravity, Claude Code and Codex and detects other hosts. Use `--targets codex` for Codex alone |
 | `aegis uninstall-global` | `--dry-run`, `--home <dir>` | Remove hooks and managed extensions while preserving personal lessons and custom auditor files |
-| `aegis init` | `--scope auto\|backend\|frontend\|fullstack`, `--adapters auto\|all\|none\|<list>` | Scaffold scoped `AGENTS.md`, portable git hooks & optional IDE pointers (incl. Aider `git-commit-verify: true`) |
-| `aegis task` | `lock --allow --forbid --name`, `status`, `unlock`, `verify -- <cmd>` | Dynamic allowlist locks & diff-bound test verification proof |
+| `aegis init` | `--scope auto\|backend\|frontend\|fullstack`, `--adapters auto\|all\|none\|<list>`, `--dry-run`, `--force` | Scaffold scoped `AGENTS.md`, portable Git hooks and optional IDE pointers |
+| `aegis task` | `lock --allow --forbid --name`, `status`, `unlock`, `verify [--staged] [--regression <ref> --test-files <path[,path]>] -- <cmd>` | Limit edits, run tests and record a snapshot-bound v3 proof |
 | `aegis handoff` | `save [--summary --done --next --notes --shared]`, `show [--json]`, `clear` | Save/load/clear redacted cross-window progress capsules |
 | `aegis baseline` | `--save [--force]`, `--shrink`, `--check`, `--json` | Brownfield debt baseline ratchet (shrink-only) |
-| `aegis check` | `--staged` / `--all` / `--base <ref>`, `--json`, `--format text\|json\|github`, `--strict-warnings`, `--strict-stamp`, `--require-test`, `--no-external` | Check the index by default, local changes including untracked files with `--all`, or committed changes from the common ancestor through `HEAD` with `--base` |
+| `aegis check` | `--staged` / `--all` / `--base <ref>`, `--json`, `--format text\|json\|github`, `--strict-warnings`, `--strict-stamp`, `--require-test`, `--require-regression`, `--no-external` | Check the index by default, local changes including untracked files with `--all`, or committed changes from the common ancestor through `HEAD` with `--base` |
 | `aegis check-commit` | `--file <path>` / `--message <text>` | Validate `<type>(<scope>): <subject>`, anti-slop & `refactor+fix` split |
-| `aegis review` | `--packet`, `--stamp [--require-test]`, `--verify-stamp` | Build anti-injection packet & issue/verify SHA-256 review stamp |
+| `aegis review` | `--packet`, `--stamp [--require-test] [--require-regression]`, `--verify-stamp`, `--reviewer <name>` | Build a review packet, check required proofs before stamping, and issue or verify the stamp |
 | `aegis learn` | `add [--forbid --pair --freeze --paths --tags]`, `match`, `list`, `show <id>`, `promote <id>`, `remove <id>` | Project & global self-evolution with 5D context matching |
 | `aegis hook` | `pre-tool-use`, `session-start`, `pre-invocation`, `user-prompt-submit`, `stop` (`--host antigravity\|claude\|gemini\|cline\|exit2`) | Multi-dialect stdin/stdout & exit-code-2 tool/lifecycle adapter |
 | `aegis doctor` | `--json`, `--home <dir>` | Inspect host integrations and local tools |
@@ -341,7 +385,7 @@ aegis learn show L-xxxxxxxx --global --json
 - `check` and `doctor --repo` default to text. `--json` is equivalent to `--format json`. In JSON mode, stdout contains a single object with `version`, `ok`, `mode`, `summary`, `diagnostics` and either `changedFiles` or `checkedFiles`. A resolved Git range includes full commit SHAs in `range.from` and `range.to`.
 - Each diagnostic has `ruleId`, `severity`, `file`, `line` and `message`. Lines start at 1 and refer to the index for staged checks. File and line are nullable when a finding spans multiple files or lines. JSON and [GitHub annotations](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#setting-an-error-message) omit source excerpts and external scanner logs. For a saved pattern, follow the `aegis learn show <id>` hint to read the lesson locally.
 - Checks return 0 on success, 1 on failure and 2 for conflicting scope or output options. With `--strict-warnings`, a warning returns 1 and retains severity `warning`.
-- After `aegis init`, run `doctor --repo` to check the root `AGENTS.md`, JSON syntax and prohibited regexes in `.guardrails.json`, existing adapter links and lesson references. Older Cline cards can be repaired by pointing the root link in `.clinerules/00-aegis.md` at `../AGENTS.md` and keeping all other edits.
+- `doctor --repo` checks the root `AGENTS.md`, JSON syntax and prohibited regexes in `.guardrails.json`, protected data paths, test and quality policies, all configured contracts, adapter links and lesson references. Older Cline cards can be repaired by pointing the root link in `.clinerules/00-aegis.md` at `../AGENTS.md` and keeping all other edits.
 - `learn show` returns a single redacted entry, checking project rules first. Use `--global` or `--project` to limit the scope. A missing ID returns 1.
 
 <details>
@@ -353,7 +397,14 @@ aegis learn show L-xxxxxxxx --global --json
 | `frozenPaths` | `["legacy/", "third_party/", "test-reports/"]` | Permanently blocked paths across edit tools & shell side-doors |
 | `globalShellPaths` | `["web/src/App.tsx", "web/src/index.css"]` | Shared shell files requiring explicit `force_ask` confirmation |
 | `monolithLineThreshold` / `monolithMaxNetGrowth` | `1500` / `30` | Net line growth cap on legacy non-lock/non-binary files |
-| `requireReviewStamp` / `requireVerifiedTest` | `false` / `false` | Require matching `.aegis-stamp` and `.aegis-verify.json` on `aegis check` |
+| `requireReviewStamp` / `requireVerifiedTest` | `false` / `false` | Require `check` to validate a review stamp or ordinary test proof, respectively |
+| `protectedDataPaths` | `["config/", "data/", "settings.json", "config.json"]` | End directories with `/`. Files can match a path suffix. Your list replaces the defaults and `[]` disables this check |
+| `verification.minPassedTests` | `1` | Minimum passing test count, a positive integer |
+| `verification.allowedCommands` | `[]` | Empty uses built-in test commands. A nonempty list matches exact commands such as `["node --test test/refund.test.mjs"]`. A recognized report is still required |
+| `verification.requireRegression` | `false` | Require regression proof. For one run, use `check --require-regression` or `review --stamp --require-regression` |
+| `quality.errorHandling` / `quality.severity` | `"error"` / `"warning"` | Control exception handling and duplication/complexity separately. Each accepts `error`, `warning` or `off` |
+| `quality.minDuplicateLines` / `quality.maxComplexity` | `10` / `15` | Minimum repeated effective lines and maximum estimated function complexity. Set either to `0` to disable that check |
+| `contractChecks` | `[]` | Compare paired `frontend` and `backend` declarations as shown in 3.4. `pairedSync` separately checks whether paired files changed together |
 | `architecture` | `{ enabled: true, ignoreTests: true, enforceModuleIsolation: true, detectCycles: true, layers, moduleRoots, forbiddenTechPackages }` | Clean Architecture layer mapping, alias check & DFS cycle gate (omitted for pure frontend) |
 | `pairedSync` | `[]` | Enforce paired updates (e.g., routes + API contract docs) |
 | `lifecycle` | `{ sessionStart, pulseRefresher, stopGate, pulseEveryInvocations: 12, pulseEverySteps: 40, maxCapsuleBytes: 1500 }` | Configure startup capsule, drift/compaction re-anchoring, and completion `Stop` gate |

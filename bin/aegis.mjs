@@ -72,13 +72,15 @@ function printHelp() {
 
 用法:
   aegis --version | -v
-  aegis check [--staged | --all | --base <ref>] [--json | --format text|json|github] [--strict-warnings] [--strict-stamp] [--require-test] [--no-external] [--cwd <dir>] [--home <dir>]
+  aegis check [--staged | --all | --base <ref>] [--json | --format text|json|github] [--strict-warnings] [--strict-stamp] [--require-test] [--require-regression] [--no-external] [--cwd <dir>] [--home <dir>]
+    --require-regression  要求同一用例在基准失败、当前版本通过的凭据
     --base  检查与指定分支或提交的共同祖先到 HEAD 的已提交变更，适用于 PR 检查
   aegis check-commit [--file <msg-file> | --message <text>] [--cwd <dir>]
   aegis task lock --allow <p1,p2,...> [--forbid <p1,p2,...>] [--name <title>] [--type <feat|fix|refactor>] [--cwd <dir>]
   aegis task status [--json] [--cwd <dir>]
   aegis task unlock [--cwd <dir>]
-  aegis task verify [--staged] [--cmd <command>] [-- <command...>] [--cwd <dir>]
+  aegis task verify [--staged] [--regression <ref> --test-files <paths>] [--cwd <dir>] [--cmd <command>] [-- <command...>]
+    --regression  将指定测试覆盖到临时基准副本，核对同名用例先失败再通过
     --staged  仅在暂存区与工作区内容一致时运行验证命令
   aegis handoff [save | show | clear] [--summary <text>] [--done "a;b"] [--next "c;d"] [--notes <text>] [--shared] [--json] [--cwd <dir>]
   aegis baseline [--save | --shrink | --check] [--force] [--json] [--cwd <dir>]
@@ -88,7 +90,7 @@ function printHelp() {
   aegis learn match [--query <text>] [--files <f1,f2>] [--limit <n>] [--json] [--cwd <dir>] [--home <dir>]
   aegis learn promote <id> [--cwd <dir>] [--home <dir>]
   aegis learn remove <id> [--global | --project] [--cwd <dir>] [--home <dir>]
-  aegis review [--packet | --stamp | --verify-stamp] [--staged] [--require-test] [--reviewer <name>] [--cwd <dir>]
+  aegis review [--packet | --stamp | --verify-stamp] [--staged] [--require-test] [--require-regression] [--reviewer <name>] [--cwd <dir>]
   aegis init [--scope <auto|backend|frontend|fullstack>] [--adapters <auto|all|none|list>] [--force] [--dry-run] [--cwd <dir>]
   aegis doctor [--home <dir>] [--json]
   aegis doctor --repo [--cwd <dir>] [--json | --format text|json|github]
@@ -96,6 +98,11 @@ function printHelp() {
   aegis uninstall-global [--dry-run] [--home <dir>]
   aegis hook <pre-tool-use | session-start | pre-invocation | user-prompt-submit | stop> [--readonly] [--host <antigravity|claude|gemini|cline|exit2>] [--cwd <dir>] [--home <dir>]
 `);
+}
+
+function printVerification({ proof, proofPath }) {
+  const regression = proof.regression ? `，其中 ${proof.regression.matched} 项在基准中失败` : '';
+  console.log(`[VERIFIED] 通过 ${proof.evidence.passed} 项测试${regression}，凭据已绑定到工作区快照: ${proofPath} (snapshot=${proof.snapshotHash.slice(0, 12)})`);
 }
 
 async function main() {
@@ -212,6 +219,7 @@ async function main() {
       strictWarnings: Boolean(flags['strict-warnings']),
       strictStamp: Boolean(flags['strict-stamp']),
       requireTest: Boolean(flags['require-test']),
+      requireRegression: Boolean(flags['require-regression']),
       runExternalCli: !flags['no-external'],
       homeDir,
     }));
@@ -296,7 +304,10 @@ async function main() {
       const cmdStr =
         passthroughCmd ||
         (typeof flags.cmd === 'string' ? flags.cmd : positionals.slice(2).join(' '));
-      const res = recordTaskVerification(cwd, { command: cmdStr, staged: Boolean(flags.staged) });
+      const res = recordTaskVerification(cwd, {
+        command: cmdStr, staged: Boolean(flags.staged), homeDir,
+        regression: flags.regression, testFiles: flags['test-files'],
+      });
       if (res.stdout) process.stdout.write(res.stdout);
       if (res.stderr) process.stderr.write(res.stderr);
       if (!res.ok) {
@@ -304,9 +315,7 @@ async function main() {
         process.exitCode = res.exitCode || 1;
         return;
       }
-      console.log(
-        `[VERIFIED] 已将实测通过凭据绑定到工作区快照: ${res.proofPath} (snapshot=${res.proof.snapshotHash.slice(0, 12)})`
-      );
+      printVerification(res);
       return;
     }
 
@@ -492,6 +501,8 @@ async function main() {
         staged: !flags.all,
         reviewer: typeof flags.reviewer === 'string' ? flags.reviewer : 'code-auditor',
         requireTest: Boolean(flags['require-test']),
+        requireRegression: Boolean(flags['require-regression']),
+        homeDir,
       });
       console.log(`[STAMPED] 已签发独立审查印章: ${stampPath} (hash=${stamp.diffHash.slice(0, 12)})`);
       return;

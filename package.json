@@ -33,7 +33,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test ./test/aegis.test.mjs ./test/session-memory.test.mjs ./test/multi-agent.test.mjs ./test/deep-edge-cases.test.mjs ./test/cli.test.mjs",
+    "test": "node --test",
     "doctor": "node ./bin/aegis.mjs doctor",
     "prepublishOnly": "npm test"
   },
