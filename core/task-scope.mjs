@@ -49,6 +49,31 @@ function matchScopeRule(normRel, rule) {
   return normRel === rule || normRel.startsWith(`${rule}/`);
 }
 
+function intersectAllowedPaths(filePaths, envPaths) {
+  const paths = new Set();
+  let needsGroups = false;
+  for (const envRule of envPaths) {
+    for (const fileRule of filePaths) {
+      if (fileRule === envRule || (!fileRule.includes('*') && matchScopeRule(envRule, fileRule))) {
+        paths.add(envRule);
+      } else if (!envRule.includes('*') && matchScopeRule(fileRule, envRule)) {
+        paths.add(fileRule);
+      } else if (fileRule.includes('*') || envRule.includes('*')) {
+        // 交叉通配模式不一定能合并为一条规则。这里只展示约束，校验时用真实路径分别匹配。
+        const filePrefix = fileRule.split('*', 1)[0];
+        const envPrefix = envRule.split('*', 1)[0];
+        if (!filePrefix.startsWith(envPrefix) && !envPrefix.startsWith(filePrefix)) continue;
+        paths.add(`${fileRule} ∩ ${envRule}`);
+        needsGroups = true;
+      }
+    }
+  }
+  return {
+    allowedPaths: paths.size ? [...paths] : ['__AEGIS_EMPTY_INTERSECTION__'],
+    ...(needsGroups ? { allowedPathGroups: [filePaths, envPaths] } : {}),
+  };
+}
+
 export function getTaskScopePath(cwd) {
   const gitDir = resolveGitDir(cwd);
   if (gitDir) {
@@ -125,15 +150,10 @@ export function getTaskScope(cwd, options = {}) {
     };
   }
 
-  const tightenedAllowed = envAllowed.filter((p) =>
-    fileScope.allowedPaths.some(
-      (fp) => matchScopeRule(p, fp) || matchScopeRule(fp, p)
-    )
-  );
   return {
     ...fileScope,
     name: env.AEGIS_TASK_NAME ? String(env.AEGIS_TASK_NAME) : fileScope.name,
-    allowedPaths: tightenedAllowed.length > 0 ? tightenedAllowed : ['__AEGIS_EMPTY_INTERSECTION__'],
+    ...intersectAllowedPaths(fileScope.allowedPaths, envAllowed),
     forbiddenPaths: Array.from(new Set([...(fileScope.forbiddenPaths || []), ...envForbidden])),
     source: 'file+env',
   };
@@ -171,11 +191,12 @@ export function isPathAllowedByTaskScope(relPath, scope) {
     }
   }
 
-  for (const allow of scope.allowedPaths) {
-    if (allow === '__AEGIS_EMPTY_INTERSECTION__') continue;
-    if (matchScopeRule(normRel, allow)) {
-      return { allowed: true, matchedRule: allow };
-    }
+  const groups = scope.allowedPathGroups || [scope.allowedPaths];
+  const matches = groups.map((rules) =>
+    rules.find((rule) => rule !== '__AEGIS_EMPTY_INTERSECTION__' && matchScopeRule(normRel, rule))
+  );
+  if (matches.length && matches.every(Boolean)) {
+    return { allowed: true, matchedRule: matches.join(' ∩ ') };
   }
 
   return {

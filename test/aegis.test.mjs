@@ -32,6 +32,7 @@ import { buildReviewPacket, verifyReviewStamp, writeReviewStamp } from '../core/
 import {
   checkTaskVerification,
   getTaskScope,
+  isPathAllowedByTaskScope,
   lockTaskScope,
   recordTaskVerification,
   unlockTaskScope,
@@ -915,6 +916,45 @@ test('arch-guard: 整洁架构向内依赖守卫、跨模块隔离、纯查询 C
     execFileSync('git', ['add', 'package.json'], { cwd: repo, stdio: 'pipe' });
     const realDepCheck = runGuardrailsCheck(repo, { staged: true, runExternalCli: false });
     assert.equal(realDepCheck.warnings.some((w) => w.includes('依赖变更提醒') && w.includes('zod')), true);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('task-scope: 文件和环境白名单按实际路径取交集，合并两端禁区', () => {
+  const repo = makeTmpDir('aegis-scope-intersection-');
+  try {
+    const combine = (allow, envAllow) => {
+      lockTaskScope(repo, { allow, forbid: 'src/orders/drafts' });
+      return getTaskScope(repo, {
+        env: { AEGIS_ALLOWED_PATHS: envAllow, AEGIS_FORBIDDEN_PATHS: 'src/orders/private' },
+      });
+    };
+    const allowed = (scope, file) => isPathAllowedByTaskScope(file, scope).allowed;
+    for (const [fileRules, envRules] of [
+      ['src/orders', 'src,src/orders,src'],
+      ['src,src/orders', 'src/orders'],
+    ]) {
+      const scope = combine(fileRules, envRules);
+      assert.deepEqual(scope.allowedPaths, ['src/orders']);
+      assert.equal(allowed(scope, 'src/orders/list.ts'), true);
+      for (const file of ['src/items/list.ts', 'src/orders/drafts/a.ts', 'src/orders/private/b.ts']) {
+        assert.equal(allowed(scope, file), false, file);
+      }
+    }
+    const empty = combine('src/orders', 'src/orders_extra');
+    assert.deepEqual(empty.allowedPaths, ['__AEGIS_EMPTY_INTERSECTION__']);
+    assert.equal(allowed(empty, 'src/orders/index.ts'), false);
+
+    const globs = combine('src/*/list.ts,docs', 'src/orders/**,docs/*.md');
+    assert.equal(allowed(globs, 'src/orders/list.ts'), true);
+    assert.equal(allowed(globs, 'src/orders/edit.ts'), false);
+    assert.equal(allowed(globs, 'src/items/list.ts'), false);
+    assert.equal(allowed(globs, 'docs/guide.md'), true);
+    assert.equal(allowed(globs, 'docs/guide.ts'), false);
+    const nested = combine('src/orders', 'src/*/*.ts');
+    assert.equal(allowed(nested, 'src/orders/list.ts'), true);
+    assert.equal(allowed(nested, 'src/items/list.ts'), false);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
