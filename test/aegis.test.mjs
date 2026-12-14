@@ -357,7 +357,7 @@ test('init, installGlobal & uninstallGlobal: 在隔离假 HOME 中验证三端�
   }
 });
 
-test('open-source packaging: index.mjs 编程导出、根目录原生 plugin.json 与 hooks.json 动态解析均可正常执行', async () => {
+test('open-source packaging: index.mjs 编程导出、根目录原生 plugin.json 与 hooks.json 动态解析均可正常执行', async (t) => {
   const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const api = await import('../index.mjs');
   for (const fn of [
@@ -386,11 +386,25 @@ test('open-source packaging: index.mjs 编程导出、根目录原生 plugin.jso
   const pluginJson = JSON.parse(fs.readFileSync(path.join(pkgRoot, 'plugin.json'), 'utf8'));
   assert.equal(pluginJson.name, 'aegis');
 
+  // PLUGIN_ROOT 只用于加载待测代码。两个钩子共用隔离的工作区和用户目录。
+  const homeDir = makeTmpDir('aegis-packaging-');
+  t.after(() => fs.rmSync(homeDir, { recursive: true, force: true }));
+  const repo = path.join(homeDir, 'repo');
+  fs.mkdirSync(repo);
+  const env = { ...process.env, PLUGIN_ROOT: pkgRoot, HOME: homeDir, USERPROFILE: homeDir, AEGIS_HOME: homeDir };
+  for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE']) delete env[key];
+  execFileSync('git', ['init'], { cwd: repo, env, stdio: 'pipe' });
+  const sessionDir = path.join(repo, '.git', '.aegis-sessions');
+  fs.mkdirSync(sessionDir);
+  const otherSession = path.join(sessionDir, 'other-session.json');
+  const original = JSON.stringify({ sessionId: 'other-session', initialized: true });
+  fs.writeFileSync(otherSession, original);
+
   const hooksJson = JSON.parse(fs.readFileSync(path.join(pkgRoot, 'hooks.json'), 'utf8'));
   const hookCmd = hooksJson['aegis-pre-tool'].PreToolUse[0].hooks[0].command;
   const shellRes = execSync(hookCmd, {
-    cwd: pkgRoot,
-    env: { ...process.env, PLUGIN_ROOT: pkgRoot },
+    cwd: repo,
+    env,
     input: JSON.stringify({
       toolCall: { name: 'run_command', args: { CommandLine: 'git commit --no-verify -m x' } },
     }),
@@ -402,23 +416,22 @@ test('open-source packaging: index.mjs 编程导出、根目录原生 plugin.jso
   // 同时验证根目录 hooks.json 中新增的 SessionStart 生命周期钩子可执行
   const ssCmd = hooksJson['aegis-lifecycle'].SessionStart[0].command;
   const ssOut = execSync(ssCmd, {
-    cwd: pkgRoot,
-    env: { ...process.env, PLUGIN_ROOT: pkgRoot },
+    cwd: repo,
+    env,
     input: JSON.stringify({
       conversationId: 'test-pkg-session',
-      workspacePaths: [pkgRoot],
+      workspacePaths: [repo],
     }),
     encoding: 'utf8',
   });
   const ssParsed = JSON.parse(ssOut.trim());
   assert.equal(Boolean(ssParsed.injectSteps?.[0]?.systemMessage?.systemMessage), true);
-  // 清理测试在 pkgRoot .git/.aegis-sessions 下落下的会话状态文件
-  const sessionDir = path.join(pkgRoot, '.git', '.aegis-sessions');
-  if (fs.existsSync(sessionDir)) {
-    for (const f of fs.readdirSync(sessionDir)) {
-      if (f.endsWith('.json')) fs.rmSync(path.join(sessionDir, f), { force: true });
-    }
-  }
+  assert.equal(fs.readFileSync(otherSession, 'utf8'), original);
+  const created = fs.readdirSync(sessionDir).filter((name) => name !== path.basename(otherSession));
+  assert.equal(created.length, 1);
+  const state = JSON.parse(fs.readFileSync(path.join(sessionDir, created[0]), 'utf8'));
+  assert.equal(state.sessionId, 'test-pkg-session');
+  assert.equal(state.initialized, true);
 });
 
 test('commit-check & PreToolUse: 校验提交报文规范、拦截敷衍水词与 refactor 混提', () => {
